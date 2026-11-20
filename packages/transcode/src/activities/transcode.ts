@@ -31,7 +31,16 @@ import { ulid } from 'ulid'
 import { logger } from '@shumai/core/src/logger'
 import { ApplicationFailure, defineStep, getLocalTaskAbortSignal } from '@shumai/workflow-core'
 
-const execFileAsync = promisify(execFile)
+const baseExecFileAsync = promisify(execFile)
+const execFileAsync = (cmd: string, args: string[], options?: any) => {
+  const binaryMap: Record<string, string> = {
+    ffmpeg: '/opt/homebrew/bin/ffmpeg',
+    ffprobe: '/opt/homebrew/bin/ffprobe',
+    cwebp: '/opt/homebrew/bin/cwebp',
+  }
+  const resolved = binaryMap[cmd] || cmd
+  return baseExecFileAsync(resolved, args, options)
+}
 
 function getActivityCancellationSignal(taskId?: string): AbortSignal | undefined {
   return getLocalTaskAbortSignal(taskId)

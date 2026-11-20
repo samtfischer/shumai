@@ -17,7 +17,16 @@ import { dataFormatNames } from './dataFormatNames'
 import { extractAndValidateRawPreview, EXIF_ORIENTATION_TO_ROTATION } from './raw-extract'
 import { logger } from '@shumai/core/src/logger'
 
-const execFileAsync = promisify(execFile)
+const baseExecFileAsync = promisify(execFile)
+const execFileAsync: typeof baseExecFileAsync = ((cmd: string, ...rest: any[]) => {
+  const binaryMap: Record<string, string> = {
+    ffmpeg: '/opt/homebrew/bin/ffmpeg',
+    ffprobe: '/opt/homebrew/bin/ffprobe',
+    cwebp: '/opt/homebrew/bin/cwebp',
+  }
+  const resolved = binaryMap[cmd] || cmd
+  return (baseExecFileAsync as any)(resolved, ...rest)
+}) as typeof baseExecFileAsync
 
 export interface CjkFontConfig {
   fontPath: string

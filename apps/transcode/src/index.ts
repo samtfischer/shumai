@@ -1,5 +1,8 @@
+process.env.PATH = '/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:' + (process.env.PATH || '')
 import { loadEnvConfig } from '@shumai/core/src/env-loader'
 loadEnvConfig(process.cwd(), process.env.NODE_ENV !== 'production')
+process.env.CONCURRENCY_TRANSCODE = process.env.CONCURRENCY_TRANSCODE || '3'
+
 
 import { initTranscodeWorkflows } from '@shumai/transcode'
 import { TaskQueueTranscode, workflowService } from '@shumai/workflow-core'
