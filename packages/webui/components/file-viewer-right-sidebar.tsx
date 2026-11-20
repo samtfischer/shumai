@@ -1,3 +1,4 @@
+import { FileActivityTimeline } from './file-activity-timeline'
 import type { AssetInfo, CommentExportFormat, CommentInfo, FieldValueInfo } from '@shumai/dtos'
 import { type FieldInfo as MetadataFieldInfo } from '@shumai/dtos'
 import type { MemberInfo } from '@/ui/stores/members'
@@ -359,6 +360,11 @@ export function FileViewerRightSidebar({
           <TabsTrigger value="fields" className="flex-1">
             {m.fields()}
           </TabsTrigger>
+          {!isPublic && (
+            <TabsTrigger value="activity" className="flex-1">
+              {m.activity()}
+            </TabsTrigger>
+          )}
         </TabsList>
         <TabsContent value="comments" className="flex-1 flex flex-col overflow-hidden min-h-0 mt-0">
           {!isPublic && (
@@ -520,6 +526,11 @@ export function FileViewerRightSidebar({
             )}
           </ScrollArea>
         </TabsContent>
+        {!isPublic && (
+          <TabsContent value="activity" className="flex-1 flex flex-col overflow-hidden min-h-0 mt-0">
+            <FileActivityTimeline fileId={file.id} isPublic={isPublic} />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   )

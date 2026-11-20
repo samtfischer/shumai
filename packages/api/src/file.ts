@@ -1,3 +1,4 @@
+import { prisma } from '@shumai/db'
 import { zValidator } from '@hono/zod-validator'
 import { assetService } from '@shumai/core/src/asset/asset'
 import { projectService } from '@shumai/core/src/project/project'
@@ -513,9 +514,151 @@ const route = new Hono<{ Variables: { user: User } }>()
       // Verify key belongs to the asset and generate download URL
       const url = await assetService.getDownloadUrl(assetId, key)
 
+      try {
+        const asset = await prisma.asset.findUnique({
+          where: { id: assetId },
+          select: { projectId: true, project: { select: { teamId: true } } },
+        })
+        if (asset?.project?.teamId) {
+          await auditLogService.logAction({
+            action: AuditAction.file_download,
+            teamId: asset.project.teamId,
+            userId: user.id,
+            projectId: asset.projectId || undefined,
+            itemId: assetId,
+          })
+        }
+      } catch {
+        // Silently ignore audit logging errors
+      }
+
       return c.json({ url })
     },
   )
+  .get('/files/:fileId/activities', async (c) => {
+    const fileId = c.req.param('fileId')
+    const user = c.get('user')
+
+    await authzService.hasPermission({
+      user,
+      permission: Permission.Read,
+      type: ResourceType.Asset,
+      id: fileId,
+    })
+
+    const asset = await prisma.asset.findUnique({
+      where: { id: fileId },
+      select: { id: true, parentId: true, type: true, projectId: true },
+    })
+
+    if (!asset) {
+      return c.json({ activities: [] })
+    }
+
+    const relatedItemIds = new Set<string>([fileId])
+
+    // If this asset is a version inside a version stack, include the version stack ID and sibling versions
+    if (asset.parentId) {
+      const parentStack = await prisma.asset.findUnique({
+        where: { id: asset.parentId },
+        select: { id: true, type: true },
+      })
+      if (parentStack?.type === 'version_stack') {
+        relatedItemIds.add(parentStack.id)
+        const siblings = await prisma.asset.findMany({
+          where: { parentId: parentStack.id, isDeleted: false },
+          select: { id: true },
+        })
+        for (const s of siblings) relatedItemIds.add(s.id)
+      }
+    }
+
+    // If this asset IS a version stack, include its children versions
+    if (asset.type === 'version_stack') {
+      const versions = await prisma.asset.findMany({
+        where: { parentId: fileId, isDeleted: false },
+        select: { id: true },
+      })
+      for (const v of versions) relatedItemIds.add(v.id)
+    }
+
+    // Include symlinks pointing to this asset or its versions (shares)
+    const symlinks = await prisma.asset.findMany({
+      where: {
+        targetId: { in: Array.from(relatedItemIds) },
+        type: 'symlink',
+      },
+      select: { id: true, parentId: true },
+    })
+    for (const s of symlinks) {
+      relatedItemIds.add(s.id)
+      if (s.parentId) relatedItemIds.add(s.parentId)
+    }
+
+    const logs = await prisma.auditLog.findMany({
+      where: {
+        itemId: { in: Array.from(relatedItemIds) },
+      },
+      include: {
+        user: {
+          select: { id: true, name: true, image: true, email: true },
+        },
+        agent: {
+          select: { id: true, name: true },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    })
+
+    const activities = logs.map((log) => ({
+      id: log.id,
+      action: log.action,
+      createdAt: log.createdAt.toISOString(),
+      userId: log.userId,
+      user: log.user,
+      agentId: log.agentId,
+      agent: log.agent,
+      details: null as string | null,
+    }))
+
+    // Also include recent file views if not already in audit log
+    const recentViews = await prisma.recentFileItem.findMany({
+      where: {
+        assetId: { in: Array.from(relatedItemIds) },
+      },
+      include: {
+        user: {
+          select: { id: true, name: true, image: true, email: true },
+        },
+      },
+    })
+
+    for (const rv of recentViews) {
+      const hasSimilar = activities.some(
+        (a) =>
+          a.action === 'file_view' &&
+          a.userId === rv.userId &&
+          Math.abs(new Date(a.createdAt).getTime() - rv.viewedAt.getTime()) < 300000,
+      )
+      if (!hasSimilar) {
+        activities.push({
+          id: `view-${rv.id}`,
+          action: 'file_view',
+          createdAt: rv.viewedAt.toISOString(),
+          userId: rv.userId,
+          user: rv.user,
+          agentId: null,
+          agent: null,
+          details: null,
+        })
+      }
+    }
+
+    activities.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+
+    return c.json({ activities })
+  })
   .get('/files/:fileId/m3u8', async (c) => {
     const fileId = c.req.param('fileId')
     const user = c.get('user')

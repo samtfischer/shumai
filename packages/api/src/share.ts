@@ -172,6 +172,27 @@ const route = new Hono<{ Variables: { user: User } }>()
     }
 
     const addedCount = await shareService.addAssetToShare(shareId, req)
+
+    try {
+      const existingShare = await shareService.getShareLink(shareId)
+      if (existingShare) {
+        const teamId = await projectService.getProjectTeam(existingShare.projectId).catch(() => null)
+        if (teamId) {
+          for (const assetId of req.assetIds) {
+            await auditLogService.logAction({
+              action: AuditAction.share_create,
+              teamId,
+              userId: user.id,
+              projectId: existingShare.projectId,
+              itemId: assetId,
+            })
+          }
+        }
+      }
+    } catch {
+      // Silently ignore audit logging errors
+    }
+
     return c.json({ addedCount })
   })
   .delete('/shares/:shareId/assets/:assetId', async (c) => {

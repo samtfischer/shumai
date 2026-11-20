@@ -1,3 +1,6 @@
+import { auditLogService } from '@shumai/core/src/auditLog/auditLog'
+import { prisma } from '@shumai/db'
+import { AuditAction } from '@shumai/dtos'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { getCookie } from 'hono/cookie'
@@ -324,6 +327,24 @@ const route = app
         }
 
         const url = await assetService.getDownloadUrl(fileId, key)
+
+        try {
+          const asset = await prisma.asset.findUnique({
+            where: { id: fileId },
+            select: { projectId: true, project: { select: { teamId: true } } },
+          })
+          if (asset?.project?.teamId) {
+            await auditLogService.logAction({
+              action: AuditAction.file_download,
+              teamId: asset.project.teamId,
+              projectId: asset.projectId || undefined,
+              itemId: fileId,
+            })
+          }
+        } catch {
+          // Silently ignore audit logging errors
+        }
+
         return c.json({ url })
       } catch (err) {
         return handlePublicShareError(c, err)

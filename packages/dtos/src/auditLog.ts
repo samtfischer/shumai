@@ -17,6 +17,8 @@ export enum AuditAction {
   file_create = 'file_create',
   file_update = 'file_update',
   file_delete = 'file_delete',
+  file_view = 'file_view',
+  file_download = 'file_download',
   folder_create = 'folder_create',
   folder_update = 'folder_update',
   folder_delete = 'folder_delete',
@@ -119,3 +121,37 @@ export const listAuditLogsResponseSchema = z.object({
 })
 
 export type ListAuditLogsResponse = z.infer<typeof listAuditLogsResponseSchema>
+
+
+export const fileActivityItemSchema = z.object({
+  id: z.string(),
+  action: z.string(),
+  createdAt: z.string(),
+  userId: z.string().nullable().optional(),
+  user: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+      image: z.string().nullable().optional(),
+      email: z.string().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  agentId: z.string().nullable().optional(),
+  agent: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+    })
+    .nullable()
+    .optional(),
+  details: z.string().nullable().optional(),
+})
+
+export type FileActivityItem = z.infer<typeof fileActivityItemSchema>
+
+export const fileActivitiesResponseSchema = z.object({
+  activities: z.array(fileActivityItemSchema),
+})
+
+export type FileActivitiesResponse = z.infer<typeof fileActivitiesResponseSchema>

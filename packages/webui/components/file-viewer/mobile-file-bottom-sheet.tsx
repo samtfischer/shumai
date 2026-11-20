@@ -1,3 +1,4 @@
+import { FileActivityTimeline } from '../file-activity-timeline'
 import { client } from '@/ui/api/client'
 import { MessageCard } from '@/ui/components/chat/message-card'
 import { ChatInput } from '@/ui/components/chat/message-input'
@@ -344,6 +345,11 @@ export function MobileFileBottomSheet({
           <TabsTrigger value="fields" className="flex-1 text-xs font-semibold py-1">
             {m.fields()}
           </TabsTrigger>
+          {!isPublic && (
+            <TabsTrigger value="activity" className="flex-1 text-xs font-semibold py-1">
+              {m.activity()}
+            </TabsTrigger>
+          )}
         </TabsList>
 
         {/* Comments Tab Content */}
@@ -501,6 +507,17 @@ export function MobileFileBottomSheet({
             )}
           </ScrollArea>
         </TabsContent>
+        {!isPublic && (
+          <TabsContent
+            value="activity"
+            className={cn(
+              'flex-1 flex flex-col overflow-hidden min-h-0 mt-2',
+              isCollapsed && 'hidden',
+            )}
+          >
+            <FileActivityTimeline fileId={file?.id || ''} isPublic={isPublic} />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   )

@@ -3511,6 +3511,38 @@ export class AssetService {
       },
     })
 
+    // Record view in audit_logs (throttled to at most once per 10 minutes per user/asset)
+    try {
+      const project = await this.prismaClient.project.findUnique({
+        where: { id: projectId },
+        select: { teamId: true },
+      })
+      if (project?.teamId) {
+        const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000)
+        const recentLog = await this.prismaClient.auditLog.findFirst({
+          where: {
+            action: 'file_view',
+            userId,
+            itemId: targetAssetId,
+            createdAt: { gte: tenMinutesAgo },
+          },
+        })
+        if (!recentLog) {
+          await this.prismaClient.auditLog.create({
+            data: {
+              action: 'file_view',
+              teamId: project.teamId,
+              userId,
+              projectId,
+              itemId: targetAssetId,
+            },
+          })
+        }
+      }
+    } catch {
+      // Ignore background audit logging errors
+    }
+
     // Prune if more than 100 items for this (userId, projectId)
     const count = await this.prismaClient.recentFileItem.count({
       where: { userId, projectId },
