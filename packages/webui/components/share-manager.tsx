@@ -7,6 +7,7 @@ import type {
 import { client } from '@/ui/api/client'
 import { useMutation, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useMemo } from 'react'
+import { useNavigate } from '@tanstack/react-router'
 import { FileBrowser } from './file-browser/file-browser'
 import { ShareSettingsSidebar } from './share-settings-sidebar'
 import { FolderTree } from './folder-tree'
@@ -37,6 +38,7 @@ export default function ShareManager({
   shareId,
   rootFolderId,
 }: ShareManagerProps) {
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { fetchMetadata } = useUserMetadataStore()
 
@@ -250,6 +252,43 @@ export default function ShareManager({
     },
   })
 
+  const handleRevealInProject = (item: AssetInfo) => {
+    const targetProjId = item.targetProjectId || item.projectId || projectId
+    const targetId = item.targetId || item.id
+    const targetParentId = item.targetParentId || item.parentId
+    const isFolder = item.type === 'folder' || item.targetType === 'folder'
+
+    if (isFolder) {
+      navigate({
+        to: '/projects/$projectId/folders/$folderId',
+        params: { projectId: targetProjId, folderId: targetId },
+        search: { select: targetId },
+      })
+      return
+    }
+
+    if (targetParentId && targetParentId !== rootFolderId) {
+      navigate({
+        to: '/projects/$projectId/folders/$folderId',
+        params: { projectId: targetProjId, folderId: targetParentId },
+        search: { select: targetId },
+      })
+    } else if (targetParentId === rootFolderId) {
+      navigate({
+        to: '/projects/$projectId',
+        params: { projectId: targetProjId },
+        search: { select: targetId },
+      })
+    } else {
+      // Fallback: view file directly in project
+      navigate({
+        to: '/projects/$projectId/files/$fileId',
+        params: { projectId: targetProjId, fileId: targetId },
+        search: { version: undefined },
+      })
+    }
+  }
+
   const handleItemDoubleClick = (item: AssetInfo) => {
     if (item.type === 'folder' || item.targetType === 'folder') {
       const currentFolderName =
@@ -260,6 +299,14 @@ export default function ShareManager({
       setAncestorFolders((prev) => [{ id: currentFolderId!, name: currentFolderName }, ...prev])
       setCurrentFolderId(item.id)
       setSelectedIds(new Set())
+    } else {
+      const targetProjId = item.targetProjectId || item.projectId || projectId
+      const fileId = item.targetId || (item.versionStack ? item.versionStack.id : item.id)
+      navigate({
+        to: '/projects/$projectId/files/$fileId',
+        params: { projectId: targetProjId, fileId },
+        search: { version: undefined },
+      })
     }
   }
 
@@ -343,6 +390,7 @@ export default function ShareManager({
             onRemoveFromShare={(items) => {
               items.forEach((i) => removeFromShare(i.id))
             }}
+            onRevealInProject={handleRevealInProject}
             fieldVisibility={shareLink.fieldVisibility}
           />
 

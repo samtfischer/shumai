@@ -32,6 +32,7 @@ import { useUploadStore } from '@/ui/stores/upload'
 import { useDraggable, useDroppable } from '@dnd-kit/react'
 import {
   AlertCircle,
+  FolderOpen,
   Archive,
   ArchiveRestore,
   Clock,
@@ -76,6 +77,7 @@ interface FileCardProps {
       | 'download'
       | 'restore'
       | 'remove-from-share'
+      | 'reveal-in-project'
       | 'manage-versions'
       | 'archive'
       | 'restore-archive',
@@ -652,6 +654,15 @@ export function FileCard({
                       <span>{m.download()}</span>
                     </DropdownMenuItem>
                   )}
+                  <DropdownMenuItem
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onAction?.('reveal-in-project', item)
+                    }}
+                  >
+                    <FolderOpen className="mr-2 h-4 w-4" />
+                    <span>{m.reveal_in_project()}</span>
+                  </DropdownMenuItem>
                   {canEdit && (
                     <DropdownMenuItem
                       onClick={(e) => {

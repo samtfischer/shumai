@@ -1715,5 +1715,6 @@
   "filter_archived_only": "已归档",
   "filter_not_archived": "未归档",
   "task_type_archive_asset": "归档资产",
-  "task_type_restore_asset": "恢复归档资产"
+  "task_type_restore_asset": "恢复归档资产",
+  "reveal_in_project": "在项目中显示"
 }

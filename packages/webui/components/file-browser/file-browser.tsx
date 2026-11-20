@@ -95,6 +95,7 @@ interface FileBrowserProps {
   isShareView?: boolean
   isPublic?: boolean
   onRemoveFromShare?: (items: AssetInfo[]) => void
+  onRevealInProject?: (item: AssetInfo) => void
   fieldVisibility?: Record<string, boolean>
   collection?: CollectionInfo
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -147,6 +148,7 @@ export function FileBrowser({
   isShareView,
   isPublic,
   onRemoveFromShare,
+  onRevealInProject,
   fieldVisibility,
   collection,
   onUpdateCollection,
@@ -764,6 +766,8 @@ export function FileBrowser({
               ? [...folders, ...files].filter((i) => selectedIds.has(i.id!))
               : [item]
             onRemoveFromShare?.(targetItems)
+          } else if (action === 'reveal-in-project') {
+            onRevealInProject?.(item)
           } else if (action === 'download') {
             handleAction('download', item)
           }
@@ -1175,6 +1179,7 @@ export function FileBrowser({
           selectedIds={selectedIds}
           folders={folders}
           files={displayedFiles}
+          onRevealInProject={onRevealInProject}
           onRename={handleRename}
           onDelete={handleDelete}
           onDownload={handleDownload}

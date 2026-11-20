@@ -310,6 +310,28 @@ export default function FileSystemManager({
   const folders = foldersData?.pages.flatMap((page) => page.data ?? []) ?? []
   const files = filesData?.pages.flatMap((page) => page.data ?? []) ?? []
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const selectId = params.get('select')
+    if (!selectId) return
+
+    const allItems = [...folders, ...files]
+    if (allItems.length === 0) return
+
+    const match = allItems.find(
+      (i) =>
+        i.id === selectId ||
+        i.targetId === selectId ||
+        i.versionStack?.id === selectId ||
+        i.versionStack?.versions?.some((v) => v.id === selectId),
+    )
+    if (match) {
+      setSelectedIds(new Set([match.id]))
+      setSelectedItem(match)
+    }
+  }, [folders, files])
+
   const isFoldersQueryActive = !isFiltering && !isRecents
   const isLoading = (isFoldersQueryActive ? isFoldersLoading : false) || isFilesLoading
 

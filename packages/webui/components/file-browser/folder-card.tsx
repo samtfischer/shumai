@@ -16,6 +16,7 @@ import { CopyDropdownMenuSub } from './copy-submenu'
 import type { CopyKind } from './copy-options'
 import {
   Archive,
+  FolderOpen,
   ArchiveRestore,
   Clock,
   Download,
@@ -52,6 +53,7 @@ interface FolderCardProps {
       | 'download'
       | 'restore'
       | 'remove-from-share'
+      | 'reveal-in-project'
       | 'archive'
       | 'restore-archive',
     item: AssetInfo,
@@ -447,6 +449,15 @@ export function FolderCard({
                           <span>{m.download()}</span>
                         </DropdownMenuItem>
                       )}
+                      <DropdownMenuItem
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onAction?.('reveal-in-project', item)
+                        }}
+                      >
+                        <FolderOpen className="mr-2 h-4 w-4" />
+                        <span>{m.reveal_in_project()}</span>
+                      </DropdownMenuItem>
                       {canEdit && (
                         <DropdownMenuItem
                           onClick={(e) => {

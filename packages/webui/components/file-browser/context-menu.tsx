@@ -12,6 +12,7 @@ import {
 } from '@/ui/components/ui/context-menu'
 import {
   Archive,
+  FolderOpen,
   ArchiveRestore,
   Download,
   Edit,
@@ -56,6 +57,7 @@ interface FileBrowserContextMenuProps {
   onOpenAgentsMd?: (item: AssetInfo | null) => void
   isShareView?: boolean
   onRemoveFromShare?: (items: AssetInfo[]) => void
+  onRevealInProject?: (item: AssetInfo) => void
   shareLinks?: ShareLinkInfo[]
   onCreateShareLink?: (items: AssetInfo[]) => void
   onAddToShareLink?: (shareId: string, items: AssetInfo[]) => void
@@ -89,6 +91,7 @@ export function FileBrowserContextMenu({
   onOpenAgentsMd,
   isShareView,
   onRemoveFromShare,
+  onRevealInProject,
   shareLinks = [],
   onCreateShareLink,
   onAddToShareLink,
@@ -164,6 +167,10 @@ export function FileBrowserContextMenu({
         <ContextMenuItem onSelect={handleDownload}>
           <Download className="mr-2 h-4 w-4" />
           <span>{m.download()}</span>
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => onRevealInProject?.(item)}>
+          <FolderOpen className="mr-2 h-4 w-4" />
+          <span>{m.reveal_in_project()}</span>
         </ContextMenuItem>
         {canEdit && (
           <ContextMenuItem

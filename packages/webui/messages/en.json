@@ -1715,5 +1715,6 @@
   "filter_archived_only": "Archived",
   "filter_not_archived": "Not Archived",
   "task_type_archive_asset": "Archive Asset",
-  "task_type_restore_asset": "Restore Asset"
+  "task_type_restore_asset": "Restore Asset",
+  "reveal_in_project": "Reveal in Project"
 }
