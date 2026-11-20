@@ -4,6 +4,7 @@ import { pickDefaultCompareVersions } from '@/ui/components/compare/compare-util
 import { CompareViewer } from '@/ui/components/compare/compare-viewer'
 import { FileViewer } from '@/ui/components/file-viewer'
 import { FileViewerLeftSidebar } from '@/ui/components/file-viewer-left-sidebar'
+import { FolderTree } from '@/ui/components/folder-tree'
 import { FileViewerRightSidebar } from '@/ui/components/file-viewer-right-sidebar'
 import { MobileFileDetail } from '@/ui/components/file-viewer/mobile-file-detail'
 import { ArchiveConfirmDialog } from '@/ui/components/archive-confirm-dialog'
@@ -74,7 +75,8 @@ function FileViewPage() {
   const { teamId, ensureTeamIdForProject } = useTeamContextStore()
   const [rightSidebarWidth, setRightSidebarWidth] = useState(360)
   const [annotations, setAnnotations] = useState<Annotation[]>([])
-  const { fileViewRightSidebarCollapsed } = useUiStore()
+  const { fileViewLeftSidebarCollapsed, fileViewRightSidebarCollapsed } = useUiStore()
+  const [leftSidebarWidth, setLeftSidebarWidth] = useState(240)
   const { isChatbotOpen } = useChatbotStore()
   const hideAgent = useUserMetadataStore((s) => Boolean(s.metadata['appearance.hideAgent']))
   const [currentTime, setCurrentTime] = useState(0)
@@ -781,6 +783,26 @@ function FileViewPage() {
   return (
     <div className="h-full flex flex-1 flex-col bg-background">
       <div className="h-full flex flex-1 overflow-hidden">
+        {!fileViewLeftSidebarCollapsed && (
+          <>
+            <div className="bg-background flex-shrink-0 border-r border-border" style={{ width: leftSidebarWidth }}>
+              <FolderTree
+                teamId={teamId}
+                projectId={projectId}
+                projectName={projectInfo?.name ?? ''}
+                rootFolderId={projectInfo?.rootFolder ?? ''}
+                ancestorFolders={fileData?.ancestorFolders ?? []}
+                activeFileId={activeFileId}
+              />
+            </div>
+            <ResizeHandle
+              onResize={(delta) => {
+                setLeftSidebarWidth((prev) => Math.max(180, Math.min(400, prev + delta)))
+              }}
+              className="hidden md:block"
+            />
+          </>
+        )}
         <div className="flex-1 relative">
           {isFetching && !isCompareMode && (
             <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/50">
@@ -815,16 +837,7 @@ function FileViewPage() {
               onSeek={handleSeek}
               annotations={annotations}
               startTime={startTime}
-            >
-              <FileViewerLeftSidebar
-                projectId={projectId}
-                currentAssetId={activeFileId}
-                parentFolderId={parentFolderId}
-                initialFiles={carouselState.files}
-                initialNextCursor={carouselState.nextCursor}
-                isLoading={isCarouselLoading}
-              />
-            </FileViewer>
+            />
           )}
         </div>
         {(!fileViewRightSidebarCollapsed || (isChatbotOpen && !hideAgent)) && (

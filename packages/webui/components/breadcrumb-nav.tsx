@@ -552,7 +552,7 @@ export function BreadcrumbNav({
         {/* Desktop-only: All Projects */}
         {!isPublic && (
           <div className="hidden md:flex items-center gap-1 shrink-0">
-            {!fileId && onLeftSidebarToggle && (
+            {onLeftSidebarToggle && (
               <button
                 type="button"
                 onClick={onLeftSidebarToggle}
@@ -757,7 +757,7 @@ export function BreadcrumbNav({
       <div className="hidden md:flex items-center gap-2">
         <div className="flex flex-shrink-0 items-center gap-1 rounded-md border border-border bg-background p-1">
           {/* Left Sidebar Toggle */}
-          {!fileId && !isPublic && onLeftSidebarToggle && (
+          {!isPublic && onLeftSidebarToggle && (
             <button
               onClick={onLeftSidebarToggle}
               className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"

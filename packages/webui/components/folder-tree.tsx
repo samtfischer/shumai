@@ -43,6 +43,7 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
+  AudioLines,
   Bookmark,
   ChevronDown,
   ChevronRight,
@@ -51,15 +52,19 @@ import {
   Clapperboard,
   Download,
   Edit,
+  File,
   Folder,
   FolderClock,
+  Image as ImageIcon,
   LayoutGrid,
   Loader2,
   MoreHorizontal,
   Plus,
   Share2,
   Trash2,
+  Video,
 } from 'lucide-react'
+import { Badge } from '@/ui/components/ui/badge'
 import { useEffect, useMemo, useState } from 'react'
 import { useInView } from 'react-intersection-observer'
 import { toast } from 'sonner'
@@ -81,6 +86,9 @@ interface FolderTreeProps {
   hideRecentlyDeleted?: boolean
   hideRecents?: boolean
   ancestorFolders?: AncestorFolder[]
+  activeFileId?: string
+  onSelectFile?: (file: AssetInfo) => void
+  hideFiles?: boolean
 }
 
 export function FolderTree({
@@ -96,6 +104,9 @@ export function FolderTree({
   hideRecentlyDeleted,
   hideRecents,
   ancestorFolders,
+  activeFileId,
+  onSelectFile,
+  hideFiles,
 }: FolderTreeProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -612,6 +623,9 @@ export function FolderTree({
                 setArchiveConfirmState({ open: true, mode: 'restore', folderId: id })
               }}
               ancestorFolders={ancestorFolders}
+              activeFileId={activeFileId}
+              onSelectFile={onSelectFile}
+              hideFiles={hideFiles}
             />
 
             {canEdit && !hideRecentlyDeleted && (
@@ -1140,6 +1154,103 @@ function ShareLinkItem({
   )
 }
 
+interface FolderTreeFileItemProps {
+  projectId: string
+  file: AssetInfo
+  level: number
+  isActive?: boolean
+  onSelectFile?: (file: AssetInfo) => void
+  dragState?: DragState
+  canEdit?: boolean
+}
+
+function FolderTreeFileItem({
+  projectId,
+  file,
+  level,
+  isActive,
+  onSelectFile,
+  dragState,
+  canEdit,
+}: FolderTreeFileItemProps) {
+  const navigate = useNavigate()
+
+  const { ref: setDraggableRef, isDragging } = useDraggable({
+    id: `tree:file:${file.id!}`,
+    data: {
+      type: 'file',
+      id: file.id,
+      item: file,
+    },
+    disabled: !canEdit || !!onSelectFile,
+  })
+
+  const isAudio = file.preview?.proxyType === 'audio' || file.proxyType === 'audio'
+  const isVideo = file.preview?.proxyType === 'video' || file.proxyType === 'video'
+  const isImage = file.preview?.proxyType === 'image' || file.proxyType === 'image'
+
+  const versionNum =
+    file.versionStack?.versions?.find((v) => v.id === file.id)?.version ??
+    (file.versionStack?.versions && file.versionStack.versions.length > 1
+      ? file.versionStack.versions.length
+      : undefined)
+
+  const handleClick = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (onSelectFile) {
+      onSelectFile(file)
+      return
+    }
+    navigate({
+      to: '/projects/$projectId/files/$fileId',
+      params: { projectId, fileId: file.id! },
+    })
+  }
+
+  return (
+    <div
+      ref={setDraggableRef}
+      onClick={handleClick}
+      style={{ paddingLeft: `${level * 12 + 8}px` }}
+      className={cn(
+        'group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground min-w-0 select-none',
+        isActive && 'bg-sidebar-accent text-sidebar-accent-foreground font-medium',
+        isDragging && 'opacity-50',
+      )}
+      title={file.name}
+    >
+      <div className="flex h-4 w-4 items-center justify-center shrink-0 overflow-hidden rounded">
+        {file.preview?.thumbnailUrl ? (
+          <img
+            src={file.preview.thumbnailUrl}
+            alt=""
+            className="h-full w-full object-cover rounded-[2px]"
+          />
+        ) : isAudio ? (
+          <AudioLines className="h-3.5 w-3.5 text-muted-foreground" />
+        ) : isVideo ? (
+          <Video className="h-3.5 w-3.5 text-muted-foreground" />
+        ) : isImage ? (
+          <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
+        ) : (
+          <File className="h-3.5 w-3.5 text-muted-foreground" />
+        )}
+      </div>
+
+      <span className="flex-1 truncate text-sidebar-foreground">{file.name}</span>
+
+      {versionNum !== undefined && (
+        <Badge
+          variant="outline"
+          className="px-1 py-0 text-[10px] leading-tight shrink-0 font-normal border-muted-foreground/30 text-muted-foreground"
+        >
+          v{versionNum}
+        </Badge>
+      )}
+    </div>
+  )
+}
+
 interface FolderTreeItemProps {
   teamId: string
   projectId: string
@@ -1157,6 +1268,9 @@ interface FolderTreeItemProps {
   onArchiveTrigger?: (id: string) => void
   onRestoreArchiveTrigger?: (id: string) => void
   ancestorFolders?: AncestorFolder[]
+  activeFileId?: string
+  onSelectFile?: (file: AssetInfo) => void
+  hideFiles?: boolean
 }
 
 function FolderTreeItem({
@@ -1176,6 +1290,9 @@ function FolderTreeItem({
   onArchiveTrigger,
   onRestoreArchiveTrigger,
   ancestorFolders,
+  activeFileId,
+  onSelectFile,
+  hideFiles,
 }: FolderTreeItemProps) {
   const isAncestor = useMemo(() => {
     return ancestorFolders?.some((f) => f.id === folder.id) ?? false
@@ -1243,6 +1360,57 @@ function FolderTreeItem({
   }, [inView, hasNextPage, isFetchingNextPage, fetchNextPage])
 
   const childrenFolders = childrenData?.pages.flatMap((page) => page.data ?? []) ?? []
+
+  const fileRouteParams = useParams({
+    from: '/projects/$projectId/files/$fileId',
+    select: (p) => ({ fileId: p.fileId }),
+    shouldThrow: false,
+  })
+  const currentActiveFileId = activeFileId || fileRouteParams?.fileId
+
+  const {
+    data: filesData,
+    fetchNextPage: fetchNextFilesPage,
+    hasNextPage: hasNextFilesPage,
+    isFetchingNextPage: isFetchingNextFilesPage,
+    isLoading: isFilesLoading,
+  } = useInfiniteQuery<AssetInfoPaginatedList>({
+    queryKey: [
+      'folders',
+      folder.id,
+      'children',
+      {
+        assetType: 'file',
+      },
+    ],
+    queryFn: async ({ pageParam }) => {
+      const res = await client.api.folders[':folderId'].children.$get({
+        param: { folderId: folder.id },
+        query: {
+          assetType: 'file',
+          after: pageParam as string,
+          first: '50',
+        },
+      })
+      if (!res.ok) throw new Error(m.failed_to_fetch_folder_children())
+      return (await res.json()) as unknown as AssetInfoPaginatedList
+    },
+    initialPageParam: '',
+    getNextPageParam: (lastPage) => {
+      return lastPage.pageInfo?.cursor || undefined
+    },
+    enabled: !hideFiles && (isExpanded || !!isRoot),
+  })
+
+  const { ref: filesRef, inView: filesInView } = useInView()
+
+  useEffect(() => {
+    if (filesInView && hasNextFilesPage && !isFetchingNextFilesPage) {
+      fetchNextFilesPage()
+    }
+  }, [filesInView, hasNextFilesPage, isFetchingNextFilesPage, fetchNextFilesPage])
+
+  const childrenFiles = filesData?.pages.flatMap((page) => page.data ?? []) ?? []
 
   const handleToggleExpand = (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -1435,6 +1603,9 @@ function FolderTreeItem({
               onArchiveTrigger={onArchiveTrigger}
               onRestoreArchiveTrigger={onRestoreArchiveTrigger}
               ancestorFolders={ancestorFolders}
+              activeFileId={activeFileId}
+              onSelectFile={onSelectFile}
+              hideFiles={hideFiles}
             />
           ))}
           {hasNextPage && (
@@ -1444,6 +1615,28 @@ function FolderTreeItem({
               style={{ paddingLeft: `${(level + 1) * 12 + 8}px` }}
             >
               {isFetchingNextPage && <Loader2 className="h-4 w-4 animate-spin" />}
+            </div>
+          )}
+
+          {!hideFiles && childrenFiles.map((childFile) => (
+            <FolderTreeFileItem
+              key={childFile.id}
+              projectId={projectId}
+              file={childFile}
+              level={level + 1}
+              isActive={currentActiveFileId === childFile.id}
+              onSelectFile={onSelectFile}
+              dragState={dragState}
+              canEdit={canEdit}
+            />
+          ))}
+          {!hideFiles && hasNextFilesPage && (
+            <div
+              ref={filesRef}
+              className="flex items-center justify-center p-2"
+              style={{ paddingLeft: `${(level + 1) * 12 + 8}px` }}
+            >
+              {isFetchingNextFilesPage && <Loader2 className="h-4 w-4 animate-spin" />}
             </div>
           )}
         </div>

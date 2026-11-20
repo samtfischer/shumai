@@ -30,9 +30,13 @@ interface UiState {
 export const useUiStore = create<UiState>()(
   persist(
     (set) => ({
-      fileViewLeftSidebarCollapsed: true,
+      fileViewLeftSidebarCollapsed: false,
       setFileViewLeftSidebarCollapsed: (collapsed) =>
-        set({ fileViewLeftSidebarCollapsed: collapsed }),
+        set({
+          fileViewLeftSidebarCollapsed: collapsed,
+          fileListLeftSidebarCollapsed: collapsed,
+          shareConfigLeftSidebarCollapsed: collapsed,
+        }),
 
       fileViewRightSidebarCollapsed: false,
       setFileViewRightSidebarCollapsed: (collapsed) =>
@@ -42,6 +46,7 @@ export const useUiStore = create<UiState>()(
       setFileListLeftSidebarCollapsed: (collapsed) =>
         set({
           fileListLeftSidebarCollapsed: collapsed,
+          fileViewLeftSidebarCollapsed: collapsed,
           shareConfigLeftSidebarCollapsed: collapsed,
         }),
 
@@ -54,6 +59,7 @@ export const useUiStore = create<UiState>()(
         set({
           shareConfigLeftSidebarCollapsed: collapsed,
           fileListLeftSidebarCollapsed: collapsed,
+          fileViewLeftSidebarCollapsed: collapsed,
         }),
 
       shareConfigRightSidebarCollapsed: false,
@@ -71,12 +77,13 @@ export const useUiStore = create<UiState>()(
     }),
     {
       name: 'ui-storage',
-      version: 2,
+      version: 3,
       migrate: (persistedState: unknown, version: number) => {
         const state = (persistedState || {}) as Record<string, unknown>
-        if (version < 2) {
+        if (version < 3) {
           return {
             ...state,
+            fileViewLeftSidebarCollapsed: false,
             fileListLeftSidebarCollapsed: false,
             shareConfigLeftSidebarCollapsed: false,
           }
