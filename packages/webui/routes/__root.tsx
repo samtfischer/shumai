@@ -12,6 +12,7 @@ import {
 } from '@/ui/components/ui/icons'
 import { Toaster } from '@/ui/components/ui/sonner'
 import { UploadTasks } from '@/ui/components/upload-tasks'
+import { Share2 } from 'lucide-react'
 import { m } from '@/ui/paraglide/messages.js'
 import { getLocale, setLocale } from '@/ui/paraglide/runtime.js'
 import { useAuthStore } from '@/ui/stores/auth'
@@ -156,6 +157,19 @@ function RootComponent() {
             }
           }}
         />
+        {projectState?.projectId && (
+          <DualSidebarItem
+            icon={<Share2 className="h-5 w-5" />}
+            label={m.all_share_links()}
+            active={pathname.includes('/shares')}
+            onItemClick={() => {
+              navigate({
+                to: '/projects/$projectId/shares',
+                params: { projectId: projectState.projectId },
+              })
+            }}
+          />
+        )}
         {me?.role?.toLowerCase() === 'owner' && (
           <DualSidebarItem
             icon={<DashboardFillIcon />}

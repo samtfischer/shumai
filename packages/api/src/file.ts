@@ -607,7 +607,7 @@ const route = new Hono<{ Variables: { user: User } }>()
     // Include any share links whose rootFolderId is in relatedItemIds
     const shareLinks = await prisma.shareLink.findMany({
       where: { rootFolderId: { in: Array.from(relatedItemIds) } },
-      select: { id: true },
+      select: { id: true, name: true, projectId: true, rootFolderId: true },
     })
     for (const sl of shareLinks) {
       relatedItemIds.add(sl.id)
@@ -629,16 +629,95 @@ const route = new Hono<{ Variables: { user: User } }>()
       take: 100,
     })
 
-    const activities = logs.map((log) => ({
-      id: log.id,
-      action: log.action,
-      createdAt: log.createdAt.toISOString(),
-      userId: log.userId,
-      user: log.user,
-      agentId: log.agentId,
-      agent: log.agent ? { id: log.agent.id, name: log.agent.user.name } : null,
-      details: null as string | null,
-    }))
+    const shareLinksById = new Map<string, { id: string; name: string; projectId?: string }>()
+    const shareLinksByRootFolder = new Map<string, { id: string; name: string; projectId?: string }>()
+    for (const sl of shareLinks) {
+      const info = { id: sl.id, name: sl.name, projectId: sl.projectId }
+      shareLinksById.set(sl.id, info)
+      if (sl.rootFolderId) shareLinksByRootFolder.set(sl.rootFolderId, info)
+    }
+
+    const viaIds = logs.map((l) => l.via).filter(Boolean) as string[]
+    if (viaIds.length > 0) {
+      const extraShares = await prisma.shareLink.findMany({
+        where: { id: { in: viaIds } },
+        select: { id: true, name: true, projectId: true },
+      })
+      for (const es of extraShares) {
+        shareLinksById.set(es.id, { id: es.id, name: es.name, projectId: es.projectId })
+      }
+    }
+
+    const symlinkDetails = await prisma.asset.findMany({
+      where: {
+        targetId: { in: Array.from(relatedItemIds) },
+        type: 'symlink',
+      },
+      select: { id: true, parentId: true, targetId: true, createdAt: true },
+    })
+
+    const shareLinkBySymlinkId = new Map<string, { id: string; name: string; projectId?: string }>()
+    const shareLinksByTargetId = new Map<
+      string,
+      Array<{ id: string; name: string; projectId?: string; createdAt: Date }>
+    >()
+    for (const s of symlinkDetails) {
+      if (s.parentId && shareLinksByRootFolder.has(s.parentId)) {
+        const slInfo = shareLinksByRootFolder.get(s.parentId)!
+        shareLinkBySymlinkId.set(s.id, slInfo)
+        if (s.targetId) {
+          const list = shareLinksByTargetId.get(s.targetId) || []
+          list.push({ ...slInfo, createdAt: s.createdAt })
+          shareLinksByTargetId.set(s.targetId, list)
+        }
+      }
+    }
+
+    const activities = logs.map((log) => {
+      let shareLink = null as { id: string; name: string; projectId?: string } | null
+      if (['share_create', 'share_update', 'file_shared'].includes(log.action)) {
+        if (log.via && shareLinksById.has(log.via)) {
+          shareLink = shareLinksById.get(log.via)!
+        } else if (log.itemId && shareLinksById.has(log.itemId)) {
+          shareLink = shareLinksById.get(log.itemId)!
+        } else if (log.itemId && shareLinksByRootFolder.has(log.itemId)) {
+          shareLink = shareLinksByRootFolder.get(log.itemId)!
+        } else if (log.itemId && shareLinkBySymlinkId.has(log.itemId)) {
+          shareLink = shareLinkBySymlinkId.get(log.itemId)!
+        } else if (log.itemId && shareLinksByTargetId.has(log.itemId)) {
+          const candidates = shareLinksByTargetId.get(log.itemId)!
+          if (candidates.length === 1) {
+            shareLink = candidates[0]
+          } else if (candidates.length > 1) {
+            const logTime = log.createdAt.getTime()
+            candidates.sort(
+              (a, b) =>
+                Math.abs(a.createdAt.getTime() - logTime) -
+                Math.abs(b.createdAt.getTime() - logTime),
+            )
+            shareLink = candidates[0]
+          }
+        } else if (shareLinks.length === 1) {
+          shareLink = {
+            id: shareLinks[0].id,
+            name: shareLinks[0].name,
+            projectId: shareLinks[0].projectId,
+          }
+        }
+      }
+
+      return {
+        id: log.id,
+        action: log.action,
+        createdAt: log.createdAt.toISOString(),
+        userId: log.userId,
+        user: log.user,
+        agentId: log.agentId,
+        agent: log.agent ? { id: log.agent.id, name: log.agent.user.name } : null,
+        details: null as string | null,
+        shareLink,
+      }
+    })
 
     // Also include recent file views if not already in audit log
     const recentViews = await prisma.recentFileItem.findMany({
@@ -669,6 +748,7 @@ const route = new Hono<{ Variables: { user: User } }>()
           agentId: null,
           agent: null,
           details: null,
+          shareLink: null,
         })
       }
     }

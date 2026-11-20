@@ -26,6 +26,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '../lib/utils'
 import { computeNextItemSelection } from '../lib/selection-utils'
 import { useIsMobile } from '@/ui/hooks/use-mobile'
+import { PanelLeftOpen } from 'lucide-react'
+import { Button } from './ui/button'
 import { ChatbotSidebar } from './chatbot-sidebar'
 import { SnapToPointer } from './dnd-modifiers'
 import { FileBrowser } from './file-browser/file-browser'
@@ -478,6 +480,20 @@ export default function FileSystemManager({
                 useChatbotStore.getState().setIsChatbotOpen(false)
               }}
             />
+          )}
+
+          {isLeftSidebarCollapsed && (
+            <div className="hidden md:flex flex-col justify-start items-center py-2 px-1 border-r border-border bg-card/40 hover:bg-card transition-colors z-20">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-accent rounded-md cursor-pointer"
+                onClick={() => setIsLeftSidebarCollapsed(false)}
+                title="Show Project Sidebar (Assets, Collections, Share Links)"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </Button>
+            </div>
           )}
 
           {!isLeftSidebarCollapsed && (

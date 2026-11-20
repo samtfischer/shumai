@@ -1,5 +1,6 @@
 import React from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { client } from '@/ui/api/client'
 import { m } from '@/ui/paraglide/messages.js'
 import { formatTimeAgo } from '@/ui/lib/time'
@@ -22,6 +23,7 @@ import {
   Bot,
   Copy,
   FolderPlus,
+  ExternalLink,
 } from 'lucide-react'
 import type { FileActivityItem } from '@shumai/dtos'
 
@@ -209,7 +211,38 @@ export function FileActivityTimeline({ fileId, isPublic = false }: FileActivityT
                 <div className="flex-1 min-w-0 space-y-0.5">
                   <div className="text-xs text-foreground leading-snug">
                     <span className="font-semibold">{actorName}</span>{' '}
-                    <span className="text-muted-foreground">{config.label}</span>
+                    {item.shareLink ? (
+                      <>
+                        <span className="text-muted-foreground">
+                          {m.added_to_share_link()}
+                        </span>{' '}
+                        {item.shareLink.projectId ? (
+                          <Link
+                            to="/projects/$projectId/shares/$shareId"
+                            params={{
+                              projectId: item.shareLink.projectId,
+                              shareId: item.shareLink.id,
+                            }}
+                            className="font-medium text-primary hover:underline inline-flex items-center gap-0.5 break-all"
+                          >
+                            <span>{item.shareLink.name}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0 inline opacity-70" />
+                          </Link>
+                        ) : (
+                          <a
+                            href={`/share/${item.shareLink.id}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-medium text-primary hover:underline inline-flex items-center gap-0.5 break-all"
+                          >
+                            <span>{item.shareLink.name}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0 inline opacity-70" />
+                          </a>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">{config.label}</span>
+                    )}
                   </div>
                   <div
                     title={fullTime}

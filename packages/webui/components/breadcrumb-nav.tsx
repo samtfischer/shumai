@@ -547,6 +547,20 @@ export function BreadcrumbNav({
         {/* Desktop-only: All Projects */}
         {!isPublic && (
           <div className="hidden md:flex items-center gap-1 shrink-0">
+            {!fileId && onLeftSidebarToggle && (
+              <button
+                type="button"
+                onClick={onLeftSidebarToggle}
+                className="inline-flex items-center justify-center rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground mr-1 cursor-pointer shrink-0"
+                title={isLeftSidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar'}
+              >
+                {isLeftSidebarCollapsed ? (
+                  <DockToLeft className="h-4 w-4" />
+                ) : (
+                  <DockToLeftFilled className="h-4 w-4 fill-primary stroke-0" />
+                )}
+              </button>
+            )}
             <Link
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
               to={`/teams/${teamId}` as any}

@@ -1528,6 +1528,7 @@
   "action_viewed_file": "viewed this file",
   "action_downloaded_file": "downloaded this file",
   "action_shared_file": "shared this file",
+  "action_added_to_share_link": "Added to share link",
   "action_moved_file": "moved this file",
   "action_updated_file": "updated this file",
   "action_uploaded_file": "uploaded this file",

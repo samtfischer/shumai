@@ -146,6 +146,14 @@ export const fileActivityItemSchema = z.object({
     .nullable()
     .optional(),
   details: z.string().nullable().optional(),
+  shareLink: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+      projectId: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
 })
 
 export type FileActivityItem = z.infer<typeof fileActivityItemSchema>

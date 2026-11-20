@@ -40,7 +40,10 @@ export const useUiStore = create<UiState>()(
 
       fileListLeftSidebarCollapsed: false,
       setFileListLeftSidebarCollapsed: (collapsed) =>
-        set({ fileListLeftSidebarCollapsed: collapsed }),
+        set({
+          fileListLeftSidebarCollapsed: collapsed,
+          shareConfigLeftSidebarCollapsed: collapsed,
+        }),
 
       fileListRightSidebarCollapsed: true,
       setFileListRightSidebarCollapsed: (collapsed) =>
@@ -48,7 +51,10 @@ export const useUiStore = create<UiState>()(
 
       shareConfigLeftSidebarCollapsed: false,
       setShareConfigLeftSidebarCollapsed: (collapsed) =>
-        set({ shareConfigLeftSidebarCollapsed: collapsed }),
+        set({
+          shareConfigLeftSidebarCollapsed: collapsed,
+          fileListLeftSidebarCollapsed: collapsed,
+        }),
 
       shareConfigRightSidebarCollapsed: false,
       setShareConfigRightSidebarCollapsed: (collapsed) =>
@@ -65,6 +71,18 @@ export const useUiStore = create<UiState>()(
     }),
     {
       name: 'ui-storage',
+      version: 2,
+      migrate: (persistedState: unknown, version: number) => {
+        const state = (persistedState || {}) as Record<string, unknown>
+        if (version < 2) {
+          return {
+            ...state,
+            fileListLeftSidebarCollapsed: false,
+            shareConfigLeftSidebarCollapsed: false,
+          }
+        }
+        return state
+      },
       storage: createJSONStorage(() => localStorage),
     },
   ),

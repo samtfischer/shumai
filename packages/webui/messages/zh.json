@@ -1528,6 +1528,7 @@
   "action_viewed_file": "查看了此文件",
   "action_downloaded_file": "下载了此文件",
   "action_shared_file": "分享了此文件",
+  "action_added_to_share_link": "添加到了分享链接",
   "action_moved_file": "移动了此文件",
   "action_updated_file": "更新了此文件",
   "action_uploaded_file": "上传了此文件",

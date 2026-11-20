@@ -74,7 +74,8 @@ export function TopNav() {
   const isFileView = !!fileId
   const isAgentsMd = !!customTerminalBreadcrumb
 
-  const isShareConfig = !!shareId && !isFileView
+  const isSharesRoute = pathname.includes('/shares')
+  const isShareConfig = (isSharesRoute || !!shareId) && !isFileView
 
   const isLeftSidebarCollapsed = isFileView
     ? uiStore.fileViewLeftSidebarCollapsed
