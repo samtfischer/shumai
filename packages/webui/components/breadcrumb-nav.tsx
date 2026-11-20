@@ -45,9 +45,12 @@ import {
   Loader2,
   Menu,
   SquareKanban,
+  Moon,
+  Sun,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useDualSidebarStore } from '@/ui/stores/dual-sidebar'
+import { useTheme } from './theme-provider'
 import { ManageVersionsDialog } from './manage-versions-dialog'
 import { AssetLinkedTasksDialog } from './kanban/asset-linked-tasks-dialog'
 import { getVideoResolutionLabel } from '@/ui/lib/media'
@@ -141,6 +144,8 @@ export function BreadcrumbNav({
   onCompareVersions,
 }: BreadcrumbNavProps) {
   const navigate = useNavigate()
+  const { resolvedTheme, toggleTheme } = useTheme()
+  const isDark = resolvedTheme === 'dark'
   const { canEdit } = usePermissions(projectId)
   const { archiveStorageEnabled } = useArchiveConfig()
   const { openMobileMenu } = useDualSidebarStore()
@@ -810,6 +815,20 @@ export function BreadcrumbNav({
               <DockToRightFilled className="h-4 w-4 fill-primary stroke-0" />
             ) : (
               <DockToRight className="h-4 w-4" />
+            )}
+          </button>
+
+          {/* Live Light/Dark Mode Flip */}
+          <button
+            onClick={toggleTheme}
+            className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground cursor-pointer"
+            title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          >
+            {isDark ? (
+              <Sun className="h-4 w-4 text-amber-400 hover:text-amber-300 transition-transform hover:rotate-45" />
+            ) : (
+              <Moon className="h-4 w-4 text-slate-700 hover:text-slate-900 transition-transform hover:-rotate-12" />
             )}
           </button>
         </div>

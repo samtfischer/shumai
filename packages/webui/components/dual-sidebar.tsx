@@ -6,6 +6,7 @@ import { cn } from '@/ui/lib/utils'
 import { Button } from './ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip'
 import { UserMenu } from './user-menu'
+import { ThemeToggle } from './theme-toggle'
 
 export interface DualSidebarItemProps {
   id?: string
@@ -154,7 +155,8 @@ export const DualSidebar: React.FC<DualSidebarProps> = ({
               })}
             </TooltipProvider>
           </div>
-          <div className="mt-auto w-full flex flex-col items-center pb-2">
+          <div className="mt-auto w-full flex flex-col items-center pb-2 gap-2">
+            <ThemeToggle size="icon" />
             <UserMenu />
           </div>
         </nav>
