@@ -595,6 +595,24 @@ const route = new Hono<{ Variables: { user: User } }>()
       if (s.parentId) relatedItemIds.add(s.parentId)
     }
 
+    // Include any comments on these items
+    const fileComments = await prisma.assetComment.findMany({
+      where: { assetId: { in: Array.from(relatedItemIds) } },
+      select: { id: true },
+    })
+    for (const c of fileComments) {
+      relatedItemIds.add(c.id)
+    }
+
+    // Include any share links whose rootFolderId is in relatedItemIds
+    const shareLinks = await prisma.shareLink.findMany({
+      where: { rootFolderId: { in: Array.from(relatedItemIds) } },
+      select: { id: true },
+    })
+    for (const sl of shareLinks) {
+      relatedItemIds.add(sl.id)
+    }
+
     const logs = await prisma.auditLog.findMany({
       where: {
         itemId: { in: Array.from(relatedItemIds) },
@@ -604,7 +622,7 @@ const route = new Hono<{ Variables: { user: User } }>()
           select: { id: true, name: true, image: true, email: true },
         },
         agent: {
-          select: { id: true, name: true },
+          include: { user: true },
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -618,7 +636,7 @@ const route = new Hono<{ Variables: { user: User } }>()
       userId: log.userId,
       user: log.user,
       agentId: log.agentId,
-      agent: log.agent,
+      agent: log.agent ? { id: log.agent.id, name: log.agent.user.name } : null,
       details: null as string | null,
     }))
 

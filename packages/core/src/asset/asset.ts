@@ -3523,7 +3523,7 @@ export class AssetService {
           where: {
             action: 'file_view',
             userId,
-            itemId: targetAssetId,
+            itemId: { in: [assetId, targetAssetId] },
             createdAt: { gte: tenMinutesAgo },
           },
         })
@@ -3534,7 +3534,7 @@ export class AssetService {
               teamId: project.teamId,
               userId,
               projectId,
-              itemId: targetAssetId,
+              itemId: assetId,
             },
           })
         }

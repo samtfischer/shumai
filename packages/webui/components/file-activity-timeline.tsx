@@ -42,7 +42,7 @@ export function FileActivityTimeline({ fileId, isPublic = false }: FileActivityT
       return (json as unknown as { activities: FileActivityItem[] }).activities
     },
     enabled: !!fileId && !isPublic,
-    refetchInterval: 5000,
+    refetchInterval: 2000,
   })
 
   if (isLoading) {
@@ -54,7 +54,15 @@ export function FileActivityTimeline({ fileId, isPublic = false }: FileActivityT
     )
   }
 
-  if (error || !data || data.length === 0) {
+  if (error) {
+    return (
+      <div className="flex flex-col items-center justify-center p-8 text-center text-destructive gap-2">
+        <p className="text-xs font-medium">Failed to load activity</p>
+      </div>
+    )
+  }
+
+  if (!data || data.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center p-8 text-center text-muted-foreground gap-3">
         <div className="rounded-full bg-muted/50 p-3">
