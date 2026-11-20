@@ -57,6 +57,10 @@ function useCompareAsset(id: string, isPublic: boolean, shareId?: string) {
       return (await res.json()) as unknown as AssetInfo
     },
     enabled: !!id && (!isPublic || !!shareId),
+    refetchInterval: (query) => {
+      const status = (query.state.data as AssetInfo | undefined)?.status
+      return status === 'processing' || status === 'uploaded' || status === 'pending' ? 2000 : false
+    },
   })
 }
 

@@ -1,3 +1,4 @@
+import { m } from '@/ui/paraglide/messages.js'
 import { client } from '@/ui/api/client'
 import DrawingCanvas from '@/ui/components/drawing-canvas'
 import { cn } from '@/ui/lib/utils'
@@ -699,9 +700,24 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
     }, [isActive, isLoading, onActivate, onRequestTogglePlay])
 
     if (!file.media?.metadata || resolutions.length === 0) {
+      const isProcessing =
+        file.status === 'processing' || file.status === 'uploaded' || file.status === 'pending'
+
+      if (isProcessing) {
+        return (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-6 text-center">
+            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            <div className="space-y-1 max-w-xs">
+              <p className="text-sm font-medium text-foreground">{m.media_transcoding_in_progress()}</p>
+              <p className="text-xs text-muted-foreground">{m.media_transcoding_in_progress_desc()}</p>
+            </div>
+          </div>
+        )
+      }
+
       return (
         <div className="flex h-full w-full items-center justify-center bg-black">
-          <p className="text-muted-foreground">Media is not available.</p>
+          <p className="text-muted-foreground">{m.media_not_available()}</p>
         </div>
       )
     }

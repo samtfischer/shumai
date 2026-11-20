@@ -1,6 +1,6 @@
 import { client } from '@/ui/api/client'
 import { m } from '@/ui/paraglide/messages.js'
-import { Download, AlertCircle } from 'lucide-react'
+import { Download, AlertCircle, Loader2 } from 'lucide-react'
 import React, { useImperativeHandle } from 'react'
 import { FileViewerProps, MediaController } from '../types'
 
@@ -39,6 +39,8 @@ export const DefaultViewer = React.forwardRef<MediaController, FileViewerProps>(
     }
 
     const isFailed = file.status === 'failed'
+    const isProcessing =
+      file.status === 'processing' || file.status === 'uploaded' || file.status === 'pending'
     const errorMessage = file.media?.error
 
     return (
@@ -67,6 +69,21 @@ export const DefaultViewer = React.forwardRef<MediaController, FileViewerProps>(
                       {errorMessage}
                     </div>
                   )}
+                </div>
+              </div>
+            ) : isProcessing ? (
+              <div
+                data-testid="default-viewer-processing-state"
+                className="flex flex-col items-center justify-center gap-3 max-w-md"
+              >
+                <Loader2 className="h-10 w-10 animate-spin text-primary" />
+                <div className="space-y-1">
+                  <h3 className="text-base font-semibold text-foreground">
+                    {m.media_transcoding_in_progress()}
+                  </h3>
+                  <p className="text-sm text-muted-foreground">
+                    {m.media_transcoding_in_progress_desc()}
+                  </p>
                 </div>
               </div>
             ) : (

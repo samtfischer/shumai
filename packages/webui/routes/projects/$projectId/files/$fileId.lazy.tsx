@@ -147,6 +147,9 @@ function FileViewPage() {
     placeholderData: keepPreviousData,
     refetchInterval: (query) => {
       const status = query.state.data?.status
+      if (status === 'processing' || status === 'uploaded' || status === 'pending') {
+        return 2000
+      }
       return status === 'archiving' || status === 'restoring' ? 15000 : false
     },
   })
@@ -169,6 +172,9 @@ function FileViewPage() {
     placeholderData: keepPreviousData,
     refetchInterval: (query) => {
       const status = query.state.data?.status
+      if (status === 'processing' || status === 'uploaded' || status === 'pending') {
+        return 2000
+      }
       return status === 'archiving' || status === 'restoring' ? 15000 : false
     },
   })

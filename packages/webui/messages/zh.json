@@ -1158,6 +1158,8 @@
   "click_toggle_time_frames": "点击切换时间/帧",
   "quality": "画质",
   "media_not_available": "媒体不可用。",
+  "media_transcoding_in_progress": "后台转码中...",
+  "media_transcoding_in_progress_desc": "此媒体正在后台进行转码处理，处理完成后查看器将自动刷新。",
   "original": "原始",
 
   "collection": "媒体合集",

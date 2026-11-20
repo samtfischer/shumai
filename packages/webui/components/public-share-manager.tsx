@@ -261,6 +261,10 @@ export function PublicShareManager({
       return (await res.json()) as unknown as AssetInfo
     },
     enabled: !!viewingFileId && !!shareInfo,
+    refetchInterval: (query) => {
+      const status = (query.state.data as AssetInfo | undefined)?.status
+      return status === 'processing' || status === 'uploaded' || status === 'pending' ? 2000 : false
+    },
   })
 
   const { data: versionFileData, isLoading: isVersionFileLoading } = useQuery({
@@ -280,6 +284,10 @@ export function PublicShareManager({
       return (await res.json()) as unknown as AssetInfo
     },
     enabled: !!versionId && !!shareInfo,
+    refetchInterval: (query) => {
+      const status = (query.state.data as AssetInfo | undefined)?.status
+      return status === 'processing' || status === 'uploaded' || status === 'pending' ? 2000 : false
+    },
   })
 
   // The stack asset provides the version list; the active asset (version child

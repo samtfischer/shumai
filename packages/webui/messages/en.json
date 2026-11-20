@@ -1158,6 +1158,8 @@
   "click_toggle_time_frames": "Click to toggle Time/Frames",
   "quality": "Quality",
   "media_not_available": "Media is not available.",
+  "media_transcoding_in_progress": "Transcoding in progress...",
+  "media_transcoding_in_progress_desc": "This file is being processed in the background. The viewer will update automatically once ready.",
   "original": "Original",
 
   "collection": "collection",

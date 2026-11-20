@@ -816,4 +816,16 @@ describe('VideoViewer', () => {
     expect(getByTestId('video-viewer-failed-state')).toBeDefined()
     expect(getByText('Transcoding failed due to server error')).toBeDefined()
   })
+
+  it('renders processing state when file has no media and status is processing', () => {
+    const processingVideo = {
+      id: 'processing-video',
+      name: 'processing-video.mp4',
+      proxyType: 'video',
+      status: 'processing',
+    } as unknown as AssetInfo
+
+    const { getByTestId } = render(<VideoViewer file={processingVideo} />)
+    expect(getByTestId('video-viewer-processing-state')).toBeDefined()
+  })
 })

@@ -80,6 +80,10 @@ export function FilePreviewDialog({
       return (await res.json()) as unknown as AssetInfo
     },
     enabled: isOpen && !isFolder && !!targetFileId,
+    refetchInterval: (query) => {
+      const status = (query.state.data as AssetInfo | undefined)?.status
+      return status === 'processing' || status === 'uploaded' || status === 'pending' ? 2000 : false
+    },
   })
 
   if (!item) return null

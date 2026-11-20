@@ -1,3 +1,5 @@
+import { Loader2 } from 'lucide-react'
+import { m } from '@/ui/paraglide/messages.js'
 import { useScreenSize } from '@/ui/hooks/useScreenSize'
 import { client } from '@/ui/api/client'
 import { getBestTranscode } from '@/ui/lib/media'
@@ -162,6 +164,21 @@ export const ImageViewer = React.forwardRef<MediaController, FileViewerProps>(
                 currentColor={currentColor}
                 onAddAnnotation={addAnnotation}
               />
+            ) : file.status === 'processing' || file.status === 'uploaded' || file.status === 'pending' ? (
+              <div
+                data-testid="image-viewer-processing-state"
+                className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
+              >
+                <Loader2 className="h-10 w-10 animate-spin text-primary" />
+                <div className="space-y-1 max-w-md">
+                  <h3 className="text-base font-semibold text-foreground">
+                    {m.media_transcoding_in_progress()}
+                  </h3>
+                  <p className="text-sm text-muted-foreground">
+                    {m.media_transcoding_in_progress_desc()}
+                  </p>
+                </div>
+              </div>
             ) : (
               <div className="flex h-full w-full items-center justify-center">
                 <p className="text-muted-foreground">Preview unavailable</p>
