@@ -613,7 +613,12 @@ export function FileCard({
             >
               <TooltipTrigger asChild>
                 <p ref={creatorRef} className="text-sm line-clamp-2 h-[2lh] text-muted-foreground">
-                  {statusText ?? creatorText}
+                  {statusText ??
+                    (displayItem.sizeByte && displayItem.sizeByte > 0
+                      ? creatorText
+                        ? `${creatorText} • ${formatSize(displayItem.sizeByte)}`
+                        : formatSize(displayItem.sizeByte)
+                      : creatorText)}
                 </p>
               </TooltipTrigger>
               {isCreatorTooltipOpen && (
@@ -621,7 +626,11 @@ export function FileCard({
                   side="bottom"
                   className="max-w-md break-all text-wrap [text-wrap:normal] text-left"
                 >
-                  {creatorText}
+                  {displayItem.sizeByte && displayItem.sizeByte > 0
+                    ? creatorText
+                      ? `${creatorText} • ${formatSize(displayItem.sizeByte)}`
+                      : formatSize(displayItem.sizeByte)
+                    : creatorText}
                 </TooltipContent>
               )}
             </Tooltip>

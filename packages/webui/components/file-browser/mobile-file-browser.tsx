@@ -16,10 +16,14 @@ import {
   Download,
   FolderClock,
   FolderPlus,
+  LayoutGrid,
+  List,
   Loader2,
   Plus,
   Upload,
 } from 'lucide-react'
+import { MobileFileListItem } from './mobile-file-list-item'
+import { cn } from '@/ui/lib/utils'
 import React, { useMemo, useRef, useState } from 'react'
 import { useInView } from 'react-intersection-observer'
 import { toast } from 'sonner'
@@ -88,6 +92,8 @@ export interface MobileFileBrowserProps {
   shareId?: string
   allowDownload?: boolean
   rootFolderId?: string
+  displayStyle?: 'card' | 'list'
+  onDisplayStyleChange?: (mode: 'card' | 'list') => void
 }
 
 type FileWithId = {
@@ -126,6 +132,8 @@ export function MobileFileBrowser({
   isPublic = false,
   shareId,
   allowDownload = true,
+  displayStyle = 'card',
+  onDisplayStyleChange,
 }: MobileFileBrowserProps) {
   const queryClient = useQueryClient()
   useBatchFileStatus({ teamId, items: files })
@@ -485,6 +493,54 @@ export function MobileFileBrowser({
           <MobileFileBrowserContentSkeleton />
         ) : (
           <div className="max-w-lg mx-auto w-full">
+            {/* Top Toolbar: View Mode Toggle & Total Count */}
+            {(foldersCount > 0 || filesCount > 0) && (
+              <div className="flex items-center justify-between pb-2 mb-3 border-b border-border/40">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {foldersCount > 0 && filesCount > 0
+                    ? `${foldersCount} ${foldersCount === 1 ? 'Folder' : 'Folders'} • ${filesCount} ${filesCount === 1 ? 'Asset' : 'Assets'}`
+                    : filesCount > 0
+                      ? formatCount(filesCount, true)
+                      : formatCount(foldersCount, false)}
+                  {(foldersSizeVal > 0 || filesSizeVal > 0)
+                    ? ` • ${formatSize(Math.max(0, foldersSizeVal) + Math.max(0, filesSizeVal))}`
+                    : ''}
+                </span>
+                {onDisplayStyleChange && (
+                  <div className="flex items-center rounded-md border border-border bg-background p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onDisplayStyleChange('card')}
+                      className={cn(
+                        'p-1 rounded text-xs transition-colors cursor-pointer',
+                        displayStyle === 'card'
+                          ? 'bg-accent text-accent-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                      title="Card View"
+                      aria-label="Card View"
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDisplayStyleChange('list')}
+                      className={cn(
+                        'p-1 rounded text-xs transition-colors cursor-pointer',
+                        displayStyle === 'list'
+                          ? 'bg-accent text-accent-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
+                      title="List View"
+                      aria-label="List View"
+                    >
+                      <List className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Folders Section */}
             {foldersCount > 0 && (
               <div className="mb-4">
@@ -504,45 +560,81 @@ export function MobileFileBrowser({
                 </button>
 
                 {foldersExpanded && (
-                  <div className="grid grid-cols-1 gap-4 w-full">
-                    {folders.map((folder) => (
-                      <FolderCard
-                        key={folder.id}
-                        item={folder}
-                        isSelected={selectedItem?.id === folder.id}
-                        isChecked={selectedIds.has(folder.id!)}
-                        isEditing={editingItemId === folder.id}
-                        onSelect={onItemSelect}
-                        onDoubleClick={onItemDoubleClick}
-                        onContextMenu={() => {}}
-                        onDragStart={() => {}}
-                        onDrop={() => {}}
-                        onRename={(newName) => onRenameSubmit(folder, newName)}
-                        onFinishEditing={() => setEditingItemId(null)}
-                        onAction={(action, item) =>
-                          handleAction(
-                            action as
-                              | 'rename'
-                              | 'delete'
-                              | 'download'
-                              | 'restore'
-                              | 'archive'
-                              | 'restore-archive',
-                            item,
-                          )
-                        }
-                        isRecentlyDeleted={isRecentlyDeleted}
-                        isRecents={isRecents}
-                        selectedCount={selectedIds.size}
-                        isPublic={isPublic}
-                        canEdit={canEdit}
-                        archiveStorageEnabled={archiveStorageEnabled}
-                        isShareView={isShareView}
-                        allowDownload={allowDownload}
-                        onCopy={handleCopy}
-                        isTeamOwner={canAdmin}
-                      />
-                    ))}
+                  <div className={cn(displayStyle === 'list' ? 'flex flex-col gap-1.5 w-full' : 'grid grid-cols-1 gap-4 w-full')}>
+                    {folders.map((folder) =>
+                      displayStyle === 'list' ? (
+                        <MobileFileListItem
+                          key={folder.id}
+                          item={folder}
+                          isSelected={selectedItem?.id === folder.id}
+                          isChecked={selectedIds.has(folder.id!)}
+                          isEditing={editingItemId === folder.id}
+                          onSelect={onItemSelect}
+                          onDoubleClick={onItemDoubleClick}
+                          onRename={(newName) => onRenameSubmit(folder, newName)}
+                          onFinishEditing={() => setEditingItemId(null)}
+                          onAction={(action, item) =>
+                            handleAction(
+                              action as
+                                | 'rename'
+                                | 'delete'
+                                | 'download'
+                                | 'restore'
+                                | 'archive'
+                                | 'restore-archive',
+                              item,
+                            )
+                          }
+                          isRecentlyDeleted={isRecentlyDeleted}
+                          isRecents={isRecents}
+                          selectedCount={selectedIds.size}
+                          isPublic={isPublic}
+                          canEdit={canEdit}
+                          archiveStorageEnabled={archiveStorageEnabled}
+                          isShareView={isShareView}
+                          allowDownload={allowDownload}
+                          onCopy={handleCopy}
+                          isTeamOwner={canAdmin}
+                        />
+                      ) : (
+                        <FolderCard
+                          key={folder.id}
+                          item={folder}
+                          isSelected={selectedItem?.id === folder.id}
+                          isChecked={selectedIds.has(folder.id!)}
+                          isEditing={editingItemId === folder.id}
+                          onSelect={onItemSelect}
+                          onDoubleClick={onItemDoubleClick}
+                          onContextMenu={() => {}}
+                          onDragStart={() => {}}
+                          onDrop={() => {}}
+                          onRename={(newName) => onRenameSubmit(folder, newName)}
+                          onFinishEditing={() => setEditingItemId(null)}
+                          onAction={(action, item) =>
+                            handleAction(
+                              action as
+                                | 'rename'
+                                | 'delete'
+                                | 'download'
+                                | 'restore'
+                                | 'archive'
+                                | 'restore-archive',
+                              item,
+                            )
+                          }
+                          isRecentlyDeleted={isRecentlyDeleted}
+                          isRecents={isRecents}
+                          selectedCount={selectedIds.size}
+                          isPublic={isPublic}
+                          canEdit={canEdit}
+                          archiveStorageEnabled={archiveStorageEnabled}
+                          isShareView={isShareView}
+                          allowDownload={allowDownload}
+                          onCopy={handleCopy}
+                          isTeamOwner={canAdmin}
+                        />
+                      ),
+                    )}
                   </div>
                 )}
               </div>
@@ -567,48 +659,84 @@ export function MobileFileBrowser({
                 </button>
 
                 {filesExpanded && (
-                  <div className="grid grid-cols-1 gap-4 w-full">
-                    {files.map((file) => (
-                      <FileCard
-                        key={file.id}
-                        teamId={teamId}
-                        item={file}
-                        isSelected={selectedItem?.id === file.id}
-                        isChecked={selectedIds.has(file.id!)}
-                        isEditing={editingItemId === file.id}
-                        onSelect={onItemSelect}
-                        onDoubleClick={onItemDoubleClick}
-                        onContextMenu={() => {}}
-                        onDragStart={() => {}}
-                        onDrop={() => {}}
-                        onRename={(newName) => onRenameSubmit(file, newName)}
-                        onFinishEditing={() => setEditingItemId(null)}
-                        onSaveField={(fieldId, value) => onSaveField?.(file.id!, fieldId, value)}
-                        fields={[]}
-                        onAction={(action, item) =>
-                          handleAction(
-                            action as
-                              | 'rename'
-                              | 'delete'
-                              | 'download'
-                              | 'restore'
-                              | 'archive'
-                              | 'restore-archive',
-                            item,
-                          )
-                        }
-                        isRecentlyDeleted={isRecentlyDeleted}
-                        isRecents={isRecents}
-                        selectedCount={selectedIds.size}
-                        isPublic={isPublic}
-                        canEdit={canEdit}
-                        archiveStorageEnabled={archiveStorageEnabled}
-                        isShareView={isShareView}
-                        allowDownload={allowDownload}
-                        onCopy={handleCopy}
-                        isTeamOwner={canAdmin}
-                      />
-                    ))}
+                  <div className={cn(displayStyle === 'list' ? 'flex flex-col gap-1.5 w-full' : 'grid grid-cols-1 gap-4 w-full')}>
+                    {files.map((file) =>
+                      displayStyle === 'list' ? (
+                        <MobileFileListItem
+                          key={file.id}
+                          item={file}
+                          isSelected={selectedItem?.id === file.id}
+                          isChecked={selectedIds.has(file.id!)}
+                          isEditing={editingItemId === file.id}
+                          onSelect={onItemSelect}
+                          onDoubleClick={onItemDoubleClick}
+                          onRename={(newName) => onRenameSubmit(file, newName)}
+                          onFinishEditing={() => setEditingItemId(null)}
+                          onAction={(action, item) =>
+                            handleAction(
+                              action as
+                                | 'rename'
+                                | 'delete'
+                                | 'download'
+                                | 'restore'
+                                | 'archive'
+                                | 'restore-archive',
+                              item,
+                            )
+                          }
+                          isRecentlyDeleted={isRecentlyDeleted}
+                          isRecents={isRecents}
+                          selectedCount={selectedIds.size}
+                          isPublic={isPublic}
+                          canEdit={canEdit}
+                          archiveStorageEnabled={archiveStorageEnabled}
+                          isShareView={isShareView}
+                          allowDownload={allowDownload}
+                          onCopy={handleCopy}
+                          isTeamOwner={canAdmin}
+                        />
+                      ) : (
+                        <FileCard
+                          key={file.id}
+                          teamId={teamId}
+                          item={file}
+                          isSelected={selectedItem?.id === file.id}
+                          isChecked={selectedIds.has(file.id!)}
+                          isEditing={editingItemId === file.id}
+                          onSelect={onItemSelect}
+                          onDoubleClick={onItemDoubleClick}
+                          onContextMenu={() => {}}
+                          onDragStart={() => {}}
+                          onDrop={() => {}}
+                          onRename={(newName) => onRenameSubmit(file, newName)}
+                          onFinishEditing={() => setEditingItemId(null)}
+                          onSaveField={(fieldId, value) => onSaveField?.(file.id!, fieldId, value)}
+                          fields={[]}
+                          onAction={(action, item) =>
+                            handleAction(
+                              action as
+                                | 'rename'
+                                | 'delete'
+                                | 'download'
+                                | 'restore'
+                                | 'archive'
+                                | 'restore-archive',
+                              item,
+                            )
+                          }
+                          isRecentlyDeleted={isRecentlyDeleted}
+                          isRecents={isRecents}
+                          selectedCount={selectedIds.size}
+                          isPublic={isPublic}
+                          canEdit={canEdit}
+                          archiveStorageEnabled={archiveStorageEnabled}
+                          isShareView={isShareView}
+                          allowDownload={allowDownload}
+                          onCopy={handleCopy}
+                          isTeamOwner={canAdmin}
+                        />
+                      ),
+                    )}
                   </div>
                 )}
               </div>

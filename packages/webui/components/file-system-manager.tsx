@@ -140,6 +140,7 @@ export default function FileSystemManager({
     fileListRightSidebarCollapsed: isRightSidebarCollapsed,
     setFileListRightSidebarCollapsed: setIsRightSidebarCollapsed,
     viewModes,
+    setViewMode,
   } = useUiStore()
 
   const displayStyle = viewModes[projectId] ?? 'card'
@@ -436,6 +437,8 @@ export default function FileSystemManager({
         assetId={assetId}
         folders={folders}
         files={files}
+        displayStyle={displayStyle}
+        onDisplayStyleChange={(style) => setViewMode(projectId, style)}
         totalFolders={totalFolders}
         totalFiles={totalFiles}
         totalFoldersSize={totalFoldersSize}

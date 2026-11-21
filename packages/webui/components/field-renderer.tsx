@@ -1,5 +1,6 @@
 import type { FieldInfo as FieldInfo } from '@shumai/dtos'
 import React from 'react'
+import { formatSize } from '@/ui/lib/format'
 import DateField from './fields/date-field'
 import LongTextField from './fields/long-text-field'
 import NumberField from './fields/number-field'
@@ -65,6 +66,19 @@ const FieldRenderer: React.FC<FieldRendererProps> = (props) => {
         />
       )
     case 'number':
+      if (props.fieldId === 'file_size' || props.config?.name === 'File Size') {
+        const numVal =
+          props.value != null && props.value !== '' ? Number(props.value) : undefined
+        return (
+          <div className="w-full min-h-[28px] px-2 py-1 text-sm text-foreground rounded border border-transparent text-left font-mono">
+            {numVal != null && !isNaN(numVal) ? (
+              formatSize(numVal)
+            ) : (
+              <span className="text-muted-foreground italic font-sans text-left block">Empty</span>
+            )}
+          </div>
+        )
+      }
       return (
         <NumberField
           {...props}

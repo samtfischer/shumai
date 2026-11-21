@@ -754,6 +754,34 @@ export function BreadcrumbNav({
         />
       )}
 
+      {/* Mobile Right Controls: View Switcher & Theme Flip */}
+      <div className="flex md:hidden items-center gap-1 shrink-0">
+        {!fileId && !isPublic && displayStyle && onDisplayStyleChange && (
+          <button
+            type="button"
+            onClick={() => onDisplayStyleChange(displayStyle === 'card' ? 'list' : 'card')}
+            className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground cursor-pointer"
+            title={displayStyle === 'card' ? 'Switch to List View' : 'Switch to Card View'}
+            aria-label={displayStyle === 'card' ? 'Switch to List View' : 'Switch to Card View'}
+          >
+            {displayStyle === 'card' ? <List className="h-4 w-4" /> : <LayoutGrid className="h-4 w-4" />}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={toggleTheme}
+          className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground cursor-pointer"
+          title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+        >
+          {isDark ? (
+            <Sun className="h-4 w-4 text-amber-400" />
+          ) : (
+            <Moon className="h-4 w-4 text-slate-700" />
+          )}
+        </button>
+      </div>
+
       <div className="hidden md:flex items-center gap-2">
         <div className="flex flex-shrink-0 items-center gap-1 rounded-md border border-border bg-background p-1">
           {/* Left Sidebar Toggle */}

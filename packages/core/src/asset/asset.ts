@@ -2605,6 +2605,15 @@ export class AssetService {
         }
       }
 
+      // Ensure built-in system fields are populated if not explicitly in metadataValues
+      const fieldIdSet = new Set(fieldValues.map((fv) => fv.fieldId))
+      if (!fieldIdSet.has('file_size') && latestVersion.sizeByte != null) {
+        fieldValues.push({ fieldId: 'file_size', value: Number(latestVersion.sizeByte) })
+      }
+      if (!fieldIdSet.has('name') && latestVersion.name) {
+        fieldValues.push({ fieldId: 'name', value: latestVersion.name })
+      }
+
       const isOriginalUnavailable =
         latestVersion.status === AssetStatus.archiving ||
         latestVersion.status === AssetStatus.archived ||

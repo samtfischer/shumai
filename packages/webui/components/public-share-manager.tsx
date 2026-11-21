@@ -709,6 +709,7 @@ export function PublicShareManager({
                 teamId=""
                 projectId={shareInfo.projectId}
                 assetId={currentFolderId}
+                displayStyle={(shareInfo.viewMode as 'card' | 'list') ?? 'card'}
                 folders={folders}
                 files={files}
                 totalFolders={totalFolders}
