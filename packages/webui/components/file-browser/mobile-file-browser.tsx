@@ -14,6 +14,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  Files,
   FolderArchive,
   FolderClock,
   FolderPlus,
@@ -25,7 +26,7 @@ import {
 } from 'lucide-react'
 import { MobileFileListItem } from './mobile-file-list-item'
 import { cn } from '@/ui/lib/utils'
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useInView } from 'react-intersection-observer'
 import { toast } from 'sonner'
 import { ulid } from 'ulid'
@@ -199,6 +200,18 @@ export function MobileFileBrowser({
     shareId,
   })
   const { archiveStorageEnabled } = useArchiveConfig()
+
+  const [downloadFormat, setDownloadFormat] = useState<'zip' | 'individual'>('zip')
+  const hasFolderStructure = useMemo(
+    () => resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/')),
+    [resolvedFiles],
+  )
+
+  useEffect(() => {
+    if (isDownloadDialogOpen) {
+      setDownloadFormat('zip')
+    }
+  }, [isDownloadDialogOpen])
 
   // Infinite scroll trigger
   const { ref: loadMoreRef, inView } = useInView()
@@ -903,85 +916,142 @@ export function MobileFileBrowser({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
-              {isLoadingLinks ? m.preparing_download() : m.confirm_download()}
+              {isLoadingLinks ? m.preparing_download() : 'Download Files'}
             </DialogTitle>
             <DialogDescription>
-              {isLoadingLinks ? m.resolving_files_wait() : m.folder_files_download_description()}
+              {isLoadingLinks
+                ? m.resolving_files_wait()
+                : resolvedFiles.length > 1 || hasFolderStructure
+                  ? 'Choose how you would like to download your files.'
+                  : 'Ready to download 1 file.'}
             </DialogDescription>
           </DialogHeader>
 
           {isLoadingLinks ? (
-            <div className="space-y-4 py-6 flex flex-col items-center justify-center">
-              <Loader2 className="h-8 w-8 animate-spin text-primary" />
-              <span className="text-sm font-medium text-muted-foreground mt-2">
+            <div className="space-y-3 py-8 flex flex-col items-center justify-center">
+              <Loader2 className="h-7 w-7 animate-spin text-primary" />
+              <span className="text-xs text-muted-foreground">
                 {m.preparing_download_links()}
               </span>
             </div>
           ) : (
-            <div className="space-y-4 py-2">
-              <div className="text-sm text-muted-foreground">
-                {m.download_includes_files({ count: resolvedFiles.length })}
+            <div className="space-y-3 py-1">
+              <div className="text-xs text-muted-foreground">
+                Total:{' '}
+                <span className="font-semibold text-foreground">
+                  {resolvedFiles.length} file{resolvedFiles.length !== 1 ? 's' : ''}
+                </span>
               </div>
+
               {skippedArchivedCount > 0 && (
                 <div
                   data-testid="download-skipped-archived-notice"
-                  className="text-sm text-amber-600 dark:text-amber-400"
+                  className="text-xs text-amber-500 bg-amber-500/10 border border-amber-500/20 rounded-md p-2.5"
                 >
                   {m.download_skipped_archived_notice({ count: skippedArchivedCount })}
                 </div>
               )}
-              {resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/')) ? (
-                <div className="flex items-start gap-3 p-3 text-sm rounded-lg bg-blue-50 dark:bg-blue-950/30 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-900/30">
-                  <FolderArchive className="h-5 w-5 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-semibold">Folder Structure Detected</p>
-                    <p className="mt-0.5 text-xs text-blue-700/90 dark:text-blue-400/90">
-                      Choose "Download as ZIP" to keep folders organized, or "Download Flattened" to download individual files.
-                    </p>
+
+              {resolvedFiles.length > 1 || hasFolderStructure ? (
+                <div className="space-y-2 pt-1">
+                  <div
+                    onClick={() => setDownloadFormat('zip')}
+                    className={cn(
+                      'flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-all',
+                      downloadFormat === 'zip'
+                        ? 'border-primary/80 bg-primary/5 text-foreground'
+                        : 'border-border/60 hover:border-border hover:bg-muted/30 text-muted-foreground',
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        'p-2 rounded-md shrink-0 mt-0.5 transition-colors',
+                        downloadFormat === 'zip'
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      <FolderArchive className="h-4 w-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-medium text-foreground">
+                          Download as ZIP
+                        </span>
+                        {hasFolderStructure ? (
+                          <span className="text-[10px] tracking-wider uppercase px-1.5 py-0.5 rounded bg-primary/15 text-primary font-semibold">
+                            Preserves Folders
+                          </span>
+                        ) : (
+                          <span className="text-[10px] tracking-wider uppercase px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-semibold">
+                            Single File
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {hasFolderStructure
+                          ? 'Keeps all folders and subfolders organized in a single archive.'
+                          : 'Packs all files into a single downloadable ZIP archive.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    onClick={() => setDownloadFormat('individual')}
+                    className={cn(
+                      'flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-all',
+                      downloadFormat === 'individual'
+                        ? 'border-primary/80 bg-primary/5 text-foreground'
+                        : 'border-border/60 hover:border-border hover:bg-muted/30 text-muted-foreground',
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        'p-2 rounded-md shrink-0 mt-0.5 transition-colors',
+                        downloadFormat === 'individual'
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      <Files className="h-4 w-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-medium text-foreground">
+                          Individual Files
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Downloads each file directly to your browser's default download location.
+                      </p>
+                    </div>
                   </div>
                 </div>
               ) : null}
             </div>
           )}
 
-          <DialogFooter className="flex-col sm:flex-row gap-2">
-            {!isLoadingLinks ? (
-              <>
-                <Button variant="outline" onClick={() => setIsDownloadDialogOpen(false)}>
-                  {m.cancel()}
-                </Button>
-                {(resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/')) ||
-                  resolvedFiles.length > 1) && (
-                  <Button
-                    onClick={startZipDownload}
-                    className="gap-2"
-                    disabled={resolvedFiles.length === 0}
-                  >
-                    <FolderArchive className="h-4 w-4" />
-                    Download as ZIP
-                  </Button>
-                )}
-                <Button
-                  onClick={startDownload}
-                  variant={
-                    resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/'))
-                      ? 'outline'
-                      : 'default'
-                  }
-                  className="gap-2"
-                  disabled={resolvedFiles.length === 0}
-                >
-                  <Download className="h-4 w-4" />
-                  {resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/'))
-                    ? 'Download Flattened'
-                    : m.start_download()}
-                </Button>
-              </>
-            ) : (
-              <Button variant="outline" onClick={() => setIsDownloadDialogOpen(false)}>
-                {m.cancel()}
-              </Button>
-            )}
+          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+            <Button variant="outline" size="sm" onClick={() => setIsDownloadDialogOpen(false)}>
+              {m.cancel()}
+            </Button>
+            <Button
+              size="sm"
+              disabled={isLoadingLinks || resolvedFiles.length === 0}
+              onClick={() => {
+                if (downloadFormat === 'zip' && (hasFolderStructure || resolvedFiles.length > 1)) {
+                  startZipDownload()
+                } else {
+                  startDownload()
+                }
+              }}
+              className="gap-2"
+            >
+              <Download className="h-4 w-4" />
+              {resolvedFiles.length > 1
+                ? `Download (${resolvedFiles.length})`
+                : m.start_download()}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
