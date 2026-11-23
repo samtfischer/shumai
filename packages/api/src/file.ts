@@ -5,6 +5,8 @@ import { projectService } from '@shumai/core/src/project/project'
 import { authzService, Permission, ResourceType } from '@shumai/core/src/authz/authz'
 import { commentService } from '@shumai/core/src/comment/comment'
 import { s3Service } from '@shumai/core/src/s3/s3'
+import archiver from 'archiver'
+import { PassThrough, Readable } from 'stream'
 import type { Prisma } from '@shumai/db'
 import { auditLogService } from '@shumai/core/src/auditLog/auditLog'
 import {
@@ -459,6 +461,88 @@ const route = new Hono<{ Variables: { user: User } }>()
       ...(skippedArchivedCount > 0 ? { skippedArchivedCount } : {}),
     })
   })
+  .get(
+    '/files/download-zip',
+    zValidator(
+      'query',
+      z.object({
+        ids: z.string(),
+        name: z.string().optional(),
+      }),
+    ),
+    async (c) => {
+      const user = c.get('user')
+      const query = c.req.valid('query')
+      const ids = query.ids
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+
+      if (ids.length === 0) {
+        return c.text('No ids provided', 400)
+      }
+
+      const projectIds = await assetService.getProjectIds(ids)
+      if (projectIds.length === 0) {
+        return c.text('No assets found', 404)
+      }
+
+      if (projectIds.length !== 1) {
+        return c.text('All selected items must belong to the same project', 400)
+      }
+
+      const projectId = projectIds[0]
+      await authzService.hasPermission({
+        user,
+        permission: Permission.Read,
+        type: ResourceType.Project,
+        id: projectId,
+      })
+
+      const { files } = await assetService.getDownloadLinks(ids)
+      if (files.length === 0) {
+        return c.text('No files found to download', 404)
+      }
+
+      const createArchive =
+        typeof archiver === 'function' ? archiver : (archiver as any).default
+      const archive = createArchive('zip', { store: true })
+      const passThrough = new PassThrough()
+      archive.pipe(passThrough)
+
+      const zipBaseName = query.name || 'download'
+
+      ;(async () => {
+        try {
+          for (const file of files) {
+            const asset = await prisma.asset.findUnique({
+              where: { id: file.id },
+              include: { storageKey: true },
+            })
+            if (asset?.storageKey?.key) {
+              const { stream } = await s3Service.getObjectStream(
+                process.env.S3_BUCKET || 'shumai',
+                asset.storageKey.key,
+              )
+              const entryName = file.relativePath || file.name
+              const nodeReadable = (stream as any).pipe ? stream : Readable.fromWeb(stream as any)
+              archive.append(nodeReadable, { name: entryName })
+            }
+          }
+          await archive.finalize()
+        } catch (streamErr) {
+          console.error('Error during zip archive streaming:', streamErr)
+          archive.abort()
+        }
+      })()
+
+      const webStream = Readable.toWeb(passThrough)
+      return c.body(webStream as any, 200, {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="${encodeURIComponent(zipBaseName)}.zip"`,
+      })
+    },
+  )
   .post('/files/storage-paths', zValidator('json', getStoragePathsRequestSchema), async (c) => {
     const user = c.get('user')
     const req = c.req.valid('json')

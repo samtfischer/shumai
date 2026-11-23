@@ -35,8 +35,9 @@ export function useFileActions({
   const [itemsToDelete, setItemsToDelete] = useState<AssetInfo[]>([])
   const [isDownloadDialogOpen, setIsDownloadDialogOpen] = useState(false)
   const [isLoadingLinks, setIsLoadingLinks] = useState(false)
+  const [targetDownloadItems, setTargetDownloadItems] = useState<AssetInfo[]>([])
   const [resolvedFiles, setResolvedFiles] = useState<
-    Array<{ id: string; name: string; url: string }>
+    Array<{ id: string; name: string; url: string; relativePath?: string }>
   >([])
   const [skippedArchivedCount, setSkippedArchivedCount] = useState(0)
   const [archiveConfirmState, setArchiveConfirmState] = useState<{
@@ -250,53 +251,48 @@ export function useFileActions({
   }
 
   const handleDownload = async (items: AssetInfo[]) => {
-    if (items.length === 0) return
     setIsDownloadDialogOpen(true)
     setIsLoadingLinks(true)
     setResolvedFiles([])
     setSkippedArchivedCount(0)
+    setTargetDownloadItems(items)
     try {
       if (isPublic && shareId) {
         const password = localStorage.getItem(`share_pwd_${shareId}`) || ''
-        const links: Array<{ id: string; name: string; url: string }> = []
-        let skipped = 0
-        for (const item of items) {
-          if (
-            item.status === 'archived' ||
-            item.status === 'archiving' ||
-            item.status === 'restoring'
-          ) {
-            skipped++
-            continue
-          }
-          const key = item.media?.original?.key
-          if (!key || !item.id) continue
-          const res = await client.api.shares[':shareId'].files[':fileId']['download-url'].$post(
-            {
-              param: { shareId, fileId: item.id },
-              json: { key },
+        const targetIds =
+          items.length > 0 ? items.map((i) => i.id!).filter(Boolean) : [assetId]
+
+        const res = await (client.api.shares[':shareId'] as any)['download-links'].$post(
+          {
+            param: { shareId },
+            json: { ids: targetIds },
+          },
+          {
+            headers: {
+              'x-share-password': password,
             },
-            {
-              headers: {
-                'x-share-password': password,
-              },
-            },
-          )
-          if (res.ok) {
-            const { url } = await res.json()
-            links.push({ id: item.id, name: item.name || 'download', url })
-          }
+          },
+        )
+        if (!res.ok) {
+          throw new Error('Failed to get download links')
         }
+        const data = (await res.json()) as {
+          files: Array<{ id: string; name: string; url: string; relativePath?: string }>
+          skippedArchivedCount?: number
+        }
+        const skipped = data.skippedArchivedCount ?? 0
         setSkippedArchivedCount(skipped)
-        if (links.length === 0 && skipped > 0) {
+        if (data.files.length === 0 && skipped > 0) {
           setIsDownloadDialogOpen(false)
           toast.error(m.download_all_archived_error())
           return
         }
-        setResolvedFiles(links)
+        setResolvedFiles(data.files)
       } else {
+        const targetIds =
+          items.length > 0 ? items.map((i) => i.id!).filter(Boolean) : [assetId]
         const res = await getDownloadLinks({
-          json: { ids: items.map((i) => i.id!) },
+          json: { ids: targetIds },
         })
         const skipped = res.skippedArchivedCount ?? 0
         setSkippedArchivedCount(skipped)
@@ -314,6 +310,41 @@ export function useFileActions({
     } finally {
       setIsLoadingLinks(false)
     }
+  }
+
+  const startZipDownload = () => {
+    setIsDownloadDialogOpen(false)
+    const password = isPublic && shareId ? localStorage.getItem(`share_pwd_${shareId}`) || '' : ''
+    const targetIds =
+      targetDownloadItems.length > 0
+        ? targetDownloadItems.map((i) => i.id!).filter(Boolean)
+        : [assetId]
+
+    const zipName =
+      targetDownloadItems.length === 1
+        ? targetDownloadItems[0].name || 'download'
+        : 'download'
+
+    let zipUrl = ''
+    if (isPublic && shareId) {
+      const params = new URLSearchParams()
+      if (targetIds.length > 0) params.set('ids', targetIds.join(','))
+      if (password) params.set('password', password)
+      if (zipName) params.set('name', zipName)
+      zipUrl = `/api/shares/${encodeURIComponent(shareId)}/download-zip?${params.toString()}`
+    } else {
+      const params = new URLSearchParams()
+      if (targetIds.length > 0) params.set('ids', targetIds.join(','))
+      if (zipName) params.set('name', zipName)
+      zipUrl = `/api/files/download-zip?${params.toString()}`
+    }
+
+    const iframe = document.createElement('iframe')
+    iframe.style.display = 'none'
+    iframe.src = zipUrl
+    document.body.appendChild(iframe)
+    window.setTimeout(() => iframe.remove(), 60_000)
+    toast.success('ZIP download started')
   }
 
   const { handleCopy } = useCopyActions({
@@ -553,6 +584,7 @@ export function useFileActions({
     resolvedFiles,
     skippedArchivedCount,
     startDownload,
+    startZipDownload,
     archiveConfirmState,
     setArchiveConfirmState,
     confirmArchiveOrRestore,

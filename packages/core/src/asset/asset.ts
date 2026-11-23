@@ -2855,6 +2855,8 @@ export class AssetService {
       targetId: string | null
     }> = []
 
+    let extraDescendants: typeof descendants = []
+
     if (symlinks.length > 0) {
       const targetIds = symlinks.map((s) => s.targetId).filter((id): id is string => !!id)
       if (targetIds.length > 0) {
@@ -2871,10 +2873,34 @@ export class AssetService {
           sortIndex: t.sortIndex,
           targetId: t.targetId,
         }))
+
+        // If any symlink targets are folders, fetch their descendants too
+        const folderTargetIds = resolvedTargets.filter((t) => t.type === 'folder').map((t) => t.id)
+        if (folderTargetIds.length > 0) {
+          extraDescendants = await this.prismaClient.$queryRaw<
+            typeof descendants
+          >`
+            WITH RECURSIVE descendant AS (
+              SELECT id, name, type, status::text AS status, parent_id, storage_key_id, sort_index, target_id, is_deleted
+              FROM assets
+              WHERE id IN (${Prisma.join(folderTargetIds)}) AND is_deleted = false
+              UNION ALL
+              SELECT a.id, a.name, a.type, a.status::text AS status, a.parent_id, a.storage_key_id, a.sort_index, a.target_id, a.is_deleted
+              FROM assets a
+              INNER JOIN descendant d ON a.parent_id = d.id
+              WHERE a.is_deleted = false
+            )
+            SELECT id, name, type, status, parent_id AS "parentId", storage_key_id AS "storageKeyId", sort_index AS "sortIndex", target_id AS "targetId" FROM descendant;
+          `
+        }
       }
     }
 
-    const allAssets = [...descendants.filter((d) => d.type !== 'symlink'), ...resolvedTargets]
+    const allAssets = [
+      ...descendants.filter((d) => d.type !== 'symlink'),
+      ...resolvedTargets,
+      ...extraDescendants,
+    ]
 
     const nonFolderAssets = allAssets.filter(
       (a) =>
@@ -2923,6 +2949,53 @@ export class AssetService {
     }
     const deduplicatedFiles = Array.from(uniqueFilesMap.values())
 
+    // Build path map for relative paths
+    const assetLookup = new Map<
+      string,
+      { id: string; name: string; parentId: string | null; type: string }
+    >()
+    for (const a of allAssets) {
+      assetLookup.set(a.id, a)
+    }
+
+    // Link symlinked target folders back through the symlink's parent if needed
+    for (const s of symlinks) {
+      if (s.targetId && assetLookup.has(s.targetId)) {
+        const targetAsset = assetLookup.get(s.targetId)!
+        if (s.parentId && !assetLookup.has(targetAsset.parentId || '')) {
+          assetLookup.set(s.targetId, {
+            ...targetAsset,
+            name: s.name,
+            parentId: s.parentId,
+          })
+        }
+      }
+    }
+
+    const startingIdsSet = new Set(startingIds)
+    const getRelativePath = (file: (typeof deduplicatedFiles)[0]): string => {
+      if (startingIdsSet.has(file.id)) {
+        return file.name
+      }
+      const segments: string[] = [file.name]
+      let curr = assetLookup.get(file.id)
+      if (curr?.parentId && versionStackIds.has(curr.parentId)) {
+        curr = assetLookup.get(curr.parentId)
+      }
+      while (curr && curr.parentId) {
+        const parent = assetLookup.get(curr.parentId)
+        if (!parent) break
+        if (parent.type === 'folder' || parent.type === 'root') {
+          segments.unshift(parent.name)
+        }
+        if (startingIdsSet.has(parent.id)) {
+          break
+        }
+        curr = parent
+      }
+      return segments.join('/')
+    }
+
     // Fetch storage keys
     const storageKeyIds = deduplicatedFiles
       .map((f) => f.storageKeyId)
@@ -2962,12 +3035,13 @@ export class AssetService {
           id: file.id,
           name: file.name,
           url,
+          relativePath: getRelativePath(file),
         }
       }),
     )
 
     const filteredLinks = downloadLinks.filter(
-      (link): link is { id: string; name: string; url: string } => !!link,
+      (link): link is { id: string; name: string; url: string; relativePath?: string } => !!link,
     )
 
     return {

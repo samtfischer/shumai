@@ -28,6 +28,8 @@ import {
 } from '@shumai/core/src/share/errors'
 import { s3Service } from '@shumai/core/src/s3/s3'
 import type { AssetInfo } from '@shumai/dtos'
+import archiver from 'archiver'
+import { PassThrough, Readable } from 'stream'
 
 /**
  * Replaces the served media entries with the watermarked proxy entries produced
@@ -346,6 +348,195 @@ const route = app
         }
 
         return c.json({ url })
+      } catch (err) {
+        return handlePublicShareError(c, err)
+      }
+    },
+  )
+  .post(
+    '/shares/:shareId/download-links',
+    zValidator(
+      'json',
+      z.object({
+        ids: z.array(z.string()).optional(),
+      }),
+    ),
+    async (c) => {
+      const shareId = c.req.param('shareId')
+      const password = c.req.header('x-share-password')
+      const { ids } = c.req.valid('json')
+
+      try {
+        const shareLink = await prisma.shareLink.findUnique({
+          where: { id: shareId },
+        })
+
+        if (!shareLink) {
+          throw new ShareLinkNotFoundError('Share link not found')
+        }
+
+        if (shareLink.isDisabled) {
+          throw new ShareLinkDisabledError('Share link is disabled')
+        }
+
+        if (shareLink.expireAt && shareLink.expireAt < new Date()) {
+          throw new ShareLinkExpiredError('Share link has expired')
+        }
+
+        if (shareLink.password && shareLink.password !== password) {
+          throw new ShareLinkPasswordInvalidError('Invalid password for share link')
+        }
+
+        if (!shareLink.allowDownload) {
+          throw new ShareLinkDownloadDisabledError('Download is disabled for this share link')
+        }
+
+        const requestedIds = ids && ids.length > 0 ? ids : [shareLink.rootFolderId]
+        const targetIds: string[] = []
+        for (const id of requestedIds) {
+          if (id === shareLink.rootFolderId) {
+            const rootChildren = await prisma.asset.findMany({
+              where: { parentId: shareLink.rootFolderId, isDeleted: false },
+              select: { id: true },
+            })
+            targetIds.push(...rootChildren.map((c) => c.id))
+          } else {
+            targetIds.push(id)
+          }
+        }
+
+        for (const id of targetIds) {
+          await shareService.verifyPublicAccess(shareId, id, password)
+        }
+
+        const { files, skippedArchivedCount } = await assetService.getDownloadLinks(targetIds)
+
+        try {
+          if (shareLink.projectId) {
+            const teamId = await projectService.getProjectTeam(shareLink.projectId)
+            if (teamId) {
+              await auditLogService.logAction({
+                action: AuditAction.file_download,
+                teamId,
+                projectId: shareLink.projectId,
+                itemId: targetIds.length === 1 ? targetIds[0] : shareId,
+              })
+            }
+          }
+        } catch {
+          // Silently ignore audit logging errors
+        }
+
+        return c.json({
+          files,
+          ...(skippedArchivedCount > 0 ? { skippedArchivedCount } : {}),
+        })
+      } catch (err) {
+        return handlePublicShareError(c, err)
+      }
+    },
+  )
+  .get(
+    '/shares/:shareId/download-zip',
+    zValidator(
+      'query',
+      z.object({
+        ids: z.string().optional(),
+        name: z.string().optional(),
+        password: z.string().optional(),
+      }),
+    ),
+    async (c) => {
+      const shareId = c.req.param('shareId')
+      const query = c.req.valid('query')
+      const password = c.req.header('x-share-password') || query.password
+
+      try {
+        const shareLink = await prisma.shareLink.findUnique({
+          where: { id: shareId },
+        })
+
+        if (!shareLink) {
+          throw new ShareLinkNotFoundError('Share link not found')
+        }
+
+        if (shareLink.isDisabled) {
+          throw new ShareLinkDisabledError('Share link is disabled')
+        }
+
+        if (shareLink.expireAt && shareLink.expireAt < new Date()) {
+          throw new ShareLinkExpiredError('Share link has expired')
+        }
+
+        if (shareLink.password && shareLink.password !== password) {
+          throw new ShareLinkPasswordInvalidError('Invalid password for share link')
+        }
+
+        if (!shareLink.allowDownload) {
+          throw new ShareLinkDownloadDisabledError('Download is disabled for this share link')
+        }
+
+        const rawIds = query.ids ? query.ids.split(',').map((s) => s.trim()).filter(Boolean) : []
+        const requestedIds = rawIds.length > 0 ? rawIds : [shareLink.rootFolderId]
+        const targetIds: string[] = []
+        for (const id of requestedIds) {
+          if (id === shareLink.rootFolderId) {
+            const rootChildren = await prisma.asset.findMany({
+              where: { parentId: shareLink.rootFolderId, isDeleted: false },
+              select: { id: true },
+            })
+            targetIds.push(...rootChildren.map((c) => c.id))
+          } else {
+            targetIds.push(id)
+          }
+        }
+
+        for (const id of targetIds) {
+          await shareService.verifyPublicAccess(shareId, id, password)
+        }
+
+        const { files } = await assetService.getDownloadLinks(targetIds)
+        if (files.length === 0) {
+          return c.text('No files found to download', 404)
+        }
+
+        const createArchive =
+          typeof archiver === 'function' ? archiver : (archiver as any).default
+        const archive = createArchive('zip', { store: true })
+        const passThrough = new PassThrough()
+        archive.pipe(passThrough)
+
+        const zipBaseName = query.name || shareLink.name || 'download'
+
+        ;(async () => {
+          try {
+            for (const file of files) {
+              const asset = await prisma.asset.findUnique({
+                where: { id: file.id },
+                include: { storageKey: true },
+              })
+              if (asset?.storageKey?.key) {
+                const { stream } = await s3Service.getObjectStream(
+                  process.env.S3_BUCKET || 'shumai',
+                  asset.storageKey.key,
+                )
+                const entryName = file.relativePath || file.name
+                const nodeReadable = (stream as any).pipe ? stream : Readable.fromWeb(stream as any)
+                archive.append(nodeReadable, { name: entryName })
+              }
+            }
+            await archive.finalize()
+          } catch (streamErr) {
+            console.error('Error during zip archive streaming:', streamErr)
+            archive.abort()
+          }
+        })()
+
+        const webStream = Readable.toWeb(passThrough)
+        return c.body(webStream as any, 200, {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': `attachment; filename="${encodeURIComponent(zipBaseName)}.zip"`,
+        })
       } catch (err) {
         return handlePublicShareError(c, err)
       }

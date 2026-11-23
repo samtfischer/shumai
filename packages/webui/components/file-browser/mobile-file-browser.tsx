@@ -14,6 +14,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  FolderArchive,
   FolderClock,
   FolderPlus,
   LayoutGrid,
@@ -178,7 +179,9 @@ export function MobileFileBrowser({
     isLoadingLinks,
     resolvedFiles,
     skippedArchivedCount,
+    handleDownload,
     startDownload,
+    startZipDownload,
     archiveConfirmState,
     setArchiveConfirmState,
     confirmArchiveOrRestore,
@@ -807,6 +810,19 @@ export function MobileFileBrowser({
         </div>
       )}
 
+      {/* Floating Download All Button for Share View */}
+      {isShareView && allowDownload && !isFolderEmpty && (
+        <div className="fixed bottom-6 right-6 z-30">
+          <Button
+            onClick={() => handleDownload([])}
+            className="h-12 px-5 rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/25 hover:bg-primary/90 flex items-center gap-2 cursor-pointer"
+          >
+            <Download className="h-4 w-4" />
+            <span className="font-medium text-sm">Download all</span>
+          </Button>
+        </div>
+      )}
+
       {/* New Folder Dialog */}
       <Dialog open={isNewFolderDialogOpen} onOpenChange={setIsNewFolderDialogOpen}>
         <DialogContent className="sm:max-w-md">
@@ -914,31 +930,51 @@ export function MobileFileBrowser({
                   {m.download_skipped_archived_notice({ count: skippedArchivedCount })}
                 </div>
               )}
-              <div className="flex items-start gap-3 p-3 text-sm rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900/30">
-                <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold">{m.no_folder_structure()}</p>
-                  <p className="mt-0.5 text-xs text-amber-700/90 dark:text-amber-400/90">
-                    {m.folder_structure_warning()}
-                  </p>
+              {resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/')) ? (
+                <div className="flex items-start gap-3 p-3 text-sm rounded-lg bg-blue-50 dark:bg-blue-950/30 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-900/30">
+                  <FolderArchive className="h-5 w-5 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Folder Structure Detected</p>
+                    <p className="mt-0.5 text-xs text-blue-700/90 dark:text-blue-400/90">
+                      Choose "Download as ZIP" to keep folders organized, or "Download Flattened" to download individual files.
+                    </p>
+                  </div>
                 </div>
-              </div>
+              ) : null}
             </div>
           )}
 
-          <DialogFooter>
+          <DialogFooter className="flex-col sm:flex-row gap-2">
             {!isLoadingLinks ? (
               <>
                 <Button variant="outline" onClick={() => setIsDownloadDialogOpen(false)}>
                   {m.cancel()}
                 </Button>
+                {(resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/')) ||
+                  resolvedFiles.length > 1) && (
+                  <Button
+                    onClick={startZipDownload}
+                    className="gap-2"
+                    disabled={resolvedFiles.length === 0}
+                  >
+                    <FolderArchive className="h-4 w-4" />
+                    Download as ZIP
+                  </Button>
+                )}
                 <Button
                   onClick={startDownload}
+                  variant={
+                    resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/'))
+                      ? 'outline'
+                      : 'default'
+                  }
                   className="gap-2"
                   disabled={resolvedFiles.length === 0}
                 >
                   <Download className="h-4 w-4" />
-                  {m.start_download()}
+                  {resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/'))
+                    ? 'Download Flattened'
+                    : m.start_download()}
                 </Button>
               </>
             ) : (

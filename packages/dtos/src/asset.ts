@@ -395,6 +395,7 @@ export const downloadLinkItemSchema = z.object({
   id: z.string(),
   name: z.string(),
   url: z.string(),
+  relativePath: z.string().optional(),
 })
 export type DownloadLinkItem = z.infer<typeof downloadLinkItemSchema>
 

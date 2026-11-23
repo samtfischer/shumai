@@ -19,7 +19,7 @@ import type {
 } from '@shumai/dtos'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { AlertTriangle, Download, FolderClock, Loader2 } from 'lucide-react'
+import { AlertTriangle, Download, FolderArchive, FolderClock, Loader2 } from 'lucide-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ulid } from 'ulid'
@@ -501,6 +501,7 @@ export function FileBrowser({
     resolvedFiles,
     skippedArchivedCount,
     startDownload,
+    startZipDownload,
     archiveConfirmState,
     setArchiveConfirmState,
     confirmArchiveOrRestore,
@@ -1003,6 +1004,26 @@ export function FileBrowser({
                 onUploadFolder={handleUploadFolderClick}
               />
             )}
+            {isShareView && allowDownload && (folders.length > 0 || displayedFiles.length > 0) && (
+              <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-card/60 backdrop-blur-sm text-sm shrink-0">
+                <div className="text-xs text-muted-foreground font-medium">
+                  {folders.length > 0 && displayedFiles.length > 0
+                    ? `${folders.length} folder${folders.length !== 1 ? 's' : ''}, ${displayedFiles.length} file${displayedFiles.length !== 1 ? 's' : ''}`
+                    : folders.length > 0
+                      ? `${folders.length} folder${folders.length !== 1 ? 's' : ''}`
+                      : `${displayedFiles.length} file${displayedFiles.length !== 1 ? 's' : ''}`}
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleDownload([])}
+                  className="gap-2 h-7 text-xs font-medium cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download all
+                </Button>
+              </div>
+            )}
             {isRecentlyDeleted && (
               <div className="flex items-center justify-between px-4 py-2.5 bg-muted/20 border-b border-border text-sm shrink-0 animate-in fade-in slide-in-from-top-2 duration-300">
                 <div className="flex items-center gap-2 text-muted-foreground">
@@ -1126,7 +1147,7 @@ export function FileBrowser({
               )}
             </div>
 
-            {selectedCount > 0 && (
+            {selectedCount > 0 ? (
               <div className="border-t border-border bg-card px-4 py-3 flex items-center justify-between shrink-0">
                 <div className="text-sm text-muted-foreground">
                   {selectedFolders > 0 && selectedFiles > 0 && (
@@ -1164,7 +1185,28 @@ export function FileBrowser({
                   </Button>
                 )}
               </div>
-            )}
+            ) : isShareView && allowDownload && (folders.length > 0 || displayedFiles.length > 0) ? (
+              <div className="border-t border-border bg-card px-4 py-3 flex items-center justify-between shrink-0">
+                <div className="text-sm text-muted-foreground">
+                  <span>
+                    {folders.length > 0 && displayedFiles.length > 0
+                      ? `${folders.length} folder${folders.length !== 1 ? 's' : ''}, ${displayedFiles.length} file${displayedFiles.length !== 1 ? 's' : ''} available`
+                      : folders.length > 0
+                        ? `${folders.length} folder${folders.length !== 1 ? 's' : ''} available`
+                        : `${displayedFiles.length} file${displayedFiles.length !== 1 ? 's' : ''} available`}
+                  </span>
+                </div>
+                <Button
+                  variant="default"
+                  size="sm"
+                  onClick={() => handleDownload([])}
+                  className="gap-2 cursor-pointer"
+                >
+                  <Download className="h-4 w-4" />
+                  Download all
+                </Button>
+              </div>
+            ) : null}
             {isExternalDragging && !externalOverFolderId && (
               <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
                 <div className="flex items-center gap-3 px-6 py-3 rounded-full bg-primary/80 text-primary-foreground shadow-lg shadow-primary/20 border border-primary/20 backdrop-blur-md">
@@ -1335,32 +1377,51 @@ export function FileBrowser({
                   {m.download_skipped_archived_notice({ count: skippedArchivedCount })}
                 </div>
               )}
-              <div className="flex items-start gap-3 p-3 text-sm rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900/30">
-                <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold">No Folder Structure</p>
-                  <p className="mt-0.5 text-xs text-amber-700/90 dark:text-amber-400/90">
-                    Folder hierarchy will be flattened. All nested files will be downloaded directly
-                    into your default download folder.
-                  </p>
+              {resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/')) ? (
+                <div className="flex items-start gap-3 p-3 text-sm rounded-lg bg-blue-50 dark:bg-blue-950/30 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-900/30">
+                  <FolderArchive className="h-5 w-5 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Folder Structure Detected</p>
+                    <p className="mt-0.5 text-xs text-blue-700/90 dark:text-blue-400/90">
+                      Choose "Download as ZIP" to keep all folders and subfolders organized, or "Download Individual Files" to save them directly to your downloads folder.
+                    </p>
+                  </div>
                 </div>
-              </div>
+              ) : null}
             </div>
           )}
 
-          <DialogFooter>
+          <DialogFooter className="flex-col sm:flex-row gap-2">
             {!isLoadingLinks ? (
               <>
                 <Button variant="outline" onClick={() => setIsDownloadDialogOpen(false)}>
                   Cancel
                 </Button>
+                {(resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/')) ||
+                  resolvedFiles.length > 1) && (
+                  <Button
+                    onClick={startZipDownload}
+                    className="gap-2"
+                    disabled={resolvedFiles.length === 0}
+                  >
+                    <FolderArchive className="h-4 w-4" />
+                    Download as ZIP (Preserves Folders)
+                  </Button>
+                )}
                 <Button
                   onClick={startDownload}
+                  variant={
+                    resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/'))
+                      ? 'outline'
+                      : 'default'
+                  }
                   className="gap-2"
                   disabled={resolvedFiles.length === 0}
                 >
                   <Download className="h-4 w-4" />
-                  Start Download
+                  {resolvedFiles.some((f) => f.relativePath && f.relativePath.includes('/'))
+                    ? 'Download Individual Files'
+                    : 'Start Download'}
                 </Button>
               </>
             ) : (
