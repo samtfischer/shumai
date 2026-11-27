@@ -3,6 +3,82 @@ title: "Changelog"
 description: "Recent updates, new features, and improvements in Shumai"
 ---
 
+<Update label="v0.7.2" description="November 27, 2026">
+
+### Added
+
+- **comments**: Add Internal Comments with a Public/Internal selector in the comment composer so team and project members can have private discussions (marked with a lock icon) that never appear on public share links.
+- **comments**: Allow comment authors to edit their comments inline from the comment menu, including updating text, switching between Public and Internal, removing timestamps, and adding or removing attachments.
+
+- **comments**: Add a "Print Comments" option in the comments menu (available in both project file views and public share links) that opens a dedicated print-friendly page with asset metadata, comment thumbnails, visual markup overlays, replies, completion status, emoji reactions, and attachments.
+
+- **share**: See view counts, last viewed times, and activity for public share links, including file and folder views, downloads, and comments.
+
+- **share**: Add options to create a share link or add to existing share links directly from the media view dropdown menu, and open a quick share dialog with inline renaming, one-click link copying, and security settings upon creation.
+
+### Fixed
+
+- **video**: Pause playback while dragging the seekbar and show a lightweight preview in the player until the selected frame is ready.
+- **comments**: Keep password-protected print links on the share password prompt, keep private folder names out of shared print data, and wait for thumbnails and reply drawings before printing.
+- **security**: Security improvements.
+
+### Changed
+
+</Update>
+
+<Update label="v0.7.1" description="November 23, 2026">
+
+### Added
+
+- **search**: Find similar images and video segments from a project image, or choose, drop, or paste an image in semantic search.
+
+### Fixed
+
+- **storage**: Fix an issue where cached media preview and file URLs could expire and break after the host machine slept or near the end of an S3 link's lifetime.
+- **search**: Video segment matches in Semantic Search and Find Similar show the segment’s first frame and let you scrub through it on hover. Matches that span the entire video reuse its full preview when available.
+- **search**: Fix an issue where version stacks appeared as separate individual versions in Search and Find Similar results instead of matching only the latest version and showing a single stacked asset with its version badge.
+
+### Changed
+
+- **transcode**: Offload video chunk slicing for search embeddings to the transcode worker queue.
+
+</Update>
+
+<Update label="v0.7.0" description="November 18, 2026">
+
+### Added
+
+- **i18n**: Add Korean as a display language, selectable on the sign-up page and in team settings.
+
+### Fixed
+
+- **video**: Fix playback stalling after tapping or clicking the progress bar on slow connections, and stop the hidden seek preview from downloading the whole video in the background.
+- **cli**: Fix release publication failing to find staged standalone downloads.
+
+### Changed
+
+- **agent**: ⚠️ **Breaking Change**: Replaced the built-in server-side Bash sandbox with external Runners and removed the team-level sandbox domain allowlist settings. The Bash tool is now disabled by default. If your Agent or Skills require Bash execution, you'll need to set up and connect an external Runner using shumai-cli. The Shumai CLI includes built-in sandbox support, allowing you to configure filesystem access and network domain allowlists for Bash execution directly on the Runner. See [Agent Runners](https://docs.shumai.one/using-shumai/agent-sandbox) for setup instructions and configuration details. The Docker Compose configuration has also been updated to improve security following the removal of the server-side sandbox. We strongly recommend upgrading to the latest Shumai image and updating your Docker Compose file to apply these security improvements.
+- **cli**: Show copyable commands and shell configuration instructions when the standalone CLI installation directory is missing from PATH.
+
+</Update>
+
+<Update label="v0.6.6" description="November 13, 2026">
+
+### Added
+
+- **project**: Support creating new projects via the built-in agent, MCP server, and CLI (`shumai-cli project create`).
+- **cli**: Add standalone downloads and one-line installers for macOS, Linux, and Windows without requiring Node.js or Bun, with verified downloads, version selection, and upgrade support.
+
+### Fixed
+
+- **storage**: Remove empty local folders left behind after generating video search embeddings.
+
+### Changed
+
+- **agent**: Upgrade the agent runtime and automatically migrate existing conversations, keep thread histories independent, prevent duplicate history during simultaneous mentions, improve session log scrolling and readability, and fix authentication for OpenAI and custom providers. Agents now run with the main server; standalone agent workers are no longer supported.
+
+</Update>
+
 <Update label="v0.6.5" description="November 7, 2026">
 
 ### Added

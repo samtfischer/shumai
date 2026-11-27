@@ -4,11 +4,6 @@ import { paginationPageInfoSchema, paginationParamsSchema } from './pagination'
 
 export { UserType, TeamMemberScope }
 
-export const createTeamRequestSchema = z.object({
-  name: z.string(),
-})
-export type CreateTeamRequest = z.infer<typeof createTeamRequestSchema>
-
 export const teamInfoSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -239,20 +234,6 @@ export interface TeamSettingsResponse {
   autoArchive?: AutoArchiveSettings
   [key: string]: unknown
 }
-
-export const sandboxSettingsSchema = z.object({
-  networkSandboxEnabled: z.boolean(),
-  allowedDomains: z.array(z.string()),
-  pendingDomains: z.array(z.string()).default([]),
-})
-export type SandboxSettings = z.infer<typeof sandboxSettingsSchema>
-
-export const updateSandboxSettingsRequestSchema = z.object({
-  networkSandboxEnabled: z.boolean().optional(),
-  allowedDomains: z.array(z.string()).optional(),
-  pendingDomains: z.array(z.string()).optional(),
-})
-export type UpdateSandboxSettingsRequest = z.infer<typeof updateSandboxSettingsRequestSchema>
 
 export const updateTeamMemberRoleRequestSchema = z.object({
   role: z.enum(['editor', 'reviewer']),

@@ -4,6 +4,7 @@ import {
   copyAssets,
   createComment,
   createFolder,
+  createProject,
   createVersionStack,
   deleteAsset,
   downloadAsset,
@@ -25,14 +26,17 @@ import {
 import type { CallOperation } from './operations/call-operation'
 import { CliError, formatCliError } from './operations/errors'
 import { createProgram } from './program'
+import { version } from '../package.json'
 
 /** Runs the CLI with mocked Operation calls and captures stdout/stderr. */
 function setup() {
   let stdout = ''
   let stderr = ''
   const callOperation = vi.fn<CallOperation>()
+  const startRunner = vi.fn(async () => {})
   const program = createProgram({
     callOperation,
+    startRunner,
     output: { out: { write: (s) => void (stdout += s) }, isTty: true, columns: 120 },
   })
   const configure = (cmd: Command) => {
@@ -45,6 +49,7 @@ function setup() {
   configure(program)
   return {
     callOperation,
+    startRunner,
     run: (...argv: string[]) => program.parseAsync(['node', 'shumai-cli', ...argv]),
     stdout: () => stdout,
     stderr: () => stderr,
@@ -75,6 +80,13 @@ const pendingRead = {
 }
 
 describe('shumai-cli', () => {
+  it('reports its package version without calling the server', async () => {
+    const cli = setup()
+    await expect(cli.run('--version')).rejects.toMatchObject({ code: 'commander.version' })
+    expect(cli.stdout()).toBe(`${version}\n`)
+    expect(cli.callOperation).not.toHaveBeenCalled()
+  })
+
   const originalAllowDelete = process.env.SHUMAI_ALLOW_DELETE
 
   afterEach(() => {
@@ -107,6 +119,31 @@ describe('shumai-cli', () => {
       await cli.run('project', 'ls')
 
       expect(cli.stdout()).toBe('No projects found.\n')
+    })
+  })
+
+  describe('project create', () => {
+    it('creates a project with positional name and optional --team', async () => {
+      const cli = setup()
+      cli.callOperation.mockResolvedValue({
+        id: 'p-new',
+        name: 'Summer Shoot',
+        teamId: 't1',
+        rootFolderId: 'root-new',
+      })
+
+      await cli.run('project', 'create', 'Summer Shoot')
+
+      expect(cli.callOperation).toHaveBeenCalledWith(createProject, { name: 'Summer Shoot' })
+      expect(cli.stdout()).toBe(
+        'Created project "Summer Shoot" (ID: p-new, rootFolderId: root-new)\n',
+      )
+
+      await cli.run('project', 'create', 'Team Shoot', '-t', 't2', '--json')
+      expect(cli.callOperation).toHaveBeenLastCalledWith(createProject, {
+        name: 'Team Shoot',
+        teamId: 't2',
+      })
     })
   })
 
@@ -820,6 +857,23 @@ describe('shumai-cli', () => {
 
       expect(cli.callOperation).toHaveBeenCalledWith(getFolderInstructions, { folderId: 'f-1' })
       expect(cli.stdout()).toBe('# Rules\n(This folder has no instructions.)\n')
+    })
+  })
+
+  describe('runner start', () => {
+    it('documents and forwards the -v, --verbose flag', async () => {
+      const cli = setup()
+      await expect(cli.run('runner', 'start', '--help')).rejects.toThrow()
+      expect(cli.stdout()).toContain('-v, --verbose')
+
+      await cli.run('runner', 'start')
+      expect(cli.startRunner).toHaveBeenLastCalledWith({})
+
+      await cli.run('runner', 'start', '-v')
+      expect(cli.startRunner).toHaveBeenLastCalledWith({ verbose: true })
+
+      await cli.run('runner', 'start', '--verbose')
+      expect(cli.startRunner).toHaveBeenLastCalledWith({ verbose: true })
     })
   })
 

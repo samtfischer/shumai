@@ -6,10 +6,14 @@ import { callOperation, type CallOperation } from './operations/call-operation'
 import { cliExtensions } from './operations/extensions'
 import { registerOperationCommands } from './operations/generate'
 import type { Output } from './operations/render'
+import { version } from '../package.json'
+import { startRunner } from './runner/client'
+import type { RunnerOptions } from './runner/config'
 
 export interface ProgramOptions {
   callOperation?: CallOperation
   output?: Output
+  startRunner?: (options: RunnerOptions) => Promise<void>
 }
 
 function isDeleteAllowed(): boolean {
@@ -26,6 +30,7 @@ export function createProgram(options: ProgramOptions = {}): Command {
   const program = new Command()
     .name('shumai-cli')
     .description('Command line interface for the Shumai media workspace.')
+    .version(version)
     .option('--json', 'Print raw JSON output instead of human-friendly text')
     .showHelpAfterError()
     .showSuggestionAfterError()
@@ -40,6 +45,18 @@ export function createProgram(options: ProgramOptions = {}): Command {
     allowDestructive: isDeleteAllowed,
     extensions: cliExtensions,
   })
+
+  program
+    .command('runner')
+    .description('Connect a local command runner to Shumai.')
+    .command('start')
+    .description('Run in the foreground using a key created in Settings → Agent Runners.')
+    .option('--url <url>', 'Shumai server URL (or SHUMAI_API_SERVER).')
+    .option('--key <key>', 'Runner key (prefer SHUMAI_RUNNER_KEY to avoid shell history).')
+    .option('--cwd <directory>', 'Runner workspace directory (defaults to the current directory).')
+    .option('--srt <file>', 'Sandbox commands with bundled SRT using this JSON settings file.')
+    .option('-v, --verbose', 'Show command details, output sizes, and file transfer paths.')
+    .action((opts: RunnerOptions) => (options.startRunner ?? startRunner)(opts))
 
   program
     .command('upload')

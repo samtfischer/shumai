@@ -18,13 +18,18 @@ import { extractAndValidateRawPreview, EXIF_ORIENTATION_TO_ROTATION } from './ra
 import { logger } from '@shumai/core/src/logger'
 
 const baseExecFileAsync = promisify(execFile)
-const execFileAsync: typeof baseExecFileAsync = ((cmd: string, ...rest: any[]) => {
+const execFileAsync: typeof baseExecFileAsync = ((
+  cmd: string,
+  ...rest: unknown[]
+) => {
   const binaryMap: Record<string, string> = {
     ffmpeg: '/opt/homebrew/bin/ffmpeg',
     ffprobe: '/opt/homebrew/bin/ffprobe',
     cwebp: '/opt/homebrew/bin/cwebp',
   }
-  const resolved = binaryMap[cmd] || cmd
+  const mapped = binaryMap[cmd]
+  const resolved = mapped && fs.existsSync(mapped) ? mapped : cmd
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- forwarding variadic execFile overloads
   return (baseExecFileAsync as any)(resolved, ...rest)
 }) as typeof baseExecFileAsync
 

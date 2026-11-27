@@ -4,9 +4,10 @@ import { assetService } from '@shumai/core/src/asset/asset'
 import { projectService } from '@shumai/core/src/project/project'
 import { authzService, Permission, ResourceType } from '@shumai/core/src/authz/authz'
 import { commentService } from '@shumai/core/src/comment/comment'
+import { commentFrameService } from '@shumai/core/src/comment/comment-frame'
 import { s3Service } from '@shumai/core/src/s3/s3'
-import archiver from 'archiver'
-import { PassThrough, Readable } from 'stream'
+import { getAvatarUrl } from '@shumai/core/src/user/avatar'
+import { streamFilesAsZipResponse } from './zip-download'
 import type { Prisma } from '@shumai/db'
 import { auditLogService } from '@shumai/core/src/auditLog/auditLog'
 import {
@@ -20,6 +21,7 @@ import {
 import {
   archiveAssetsRequestSchema,
   createCommentRequestSchema,
+  updateCommentRequestSchema,
   deleteFilesRequestSchema,
   batchGetFilesRequestSchema,
   paginationParamsSchema,
@@ -32,6 +34,7 @@ import {
   getDownloadLinksRequestSchema,
   getStoragePathsRequestSchema,
   completeCommentRequestSchema,
+  commentFrameQuerySchema,
   exportCommentsRequestSchema,
   addCommentReactionRequestSchema,
   removeCommentReactionRequestSchema,
@@ -200,6 +203,7 @@ const route = new Hono<{ Variables: { user: User } }>()
         annotations: req.annotations,
         second: req.second,
         attachmentIds: req.attachmentIds,
+        isInternal: req.isInternal,
       })
 
       const context = await assetService.getAssetContext(fileId)
@@ -251,6 +255,60 @@ const route = new Hono<{ Variables: { user: User } }>()
       return c.body(result.content)
     },
   )
+  .get('/files/:fileId/comments/print', async (c) => {
+    const fileId = c.req.param('fileId')
+    const user = c.get('user')
+
+    await authzService.hasPermission({
+      user,
+      permission: Permission.Read,
+      type: ResourceType.Asset,
+      id: fileId,
+    })
+
+    const [asset, projectName, comments] = await Promise.all([
+      assetService.getAsset({ assetId: fileId }),
+      assetService.getProjectNameForAsset(fileId),
+      assetService.listAllComments(fileId, user.id),
+    ])
+
+    const folderNames = (asset.ancestorFolders ?? [])
+      .slice()
+      .reverse()
+      .map((f) => f.name)
+      .filter((name): name is string => Boolean(name))
+    const breadcrumbs = projectName ? [projectName, ...folderNames] : folderNames
+
+    return c.json({
+      asset,
+      breadcrumbs,
+      comments,
+    })
+  })
+  .get('/files/:fileId/comments/frame', zValidator('query', commentFrameQuerySchema), async (c) => {
+    const fileId = c.req.param('fileId')
+    const user = c.get('user')
+    const { second, width } = c.req.valid('query')
+
+    await authzService.hasPermission({
+      user,
+      permission: Permission.Read,
+      type: ResourceType.Asset,
+      id: fileId,
+    })
+
+    const result = await commentFrameService.extractFrame({
+      assetId: fileId,
+      second,
+      width,
+      signal: c.req.raw.signal,
+    })
+
+    return c.body(new Uint8Array(result.buffer), 200, {
+      'Content-Type': result.mimeType,
+      'Cache-Control': 'private, max-age=300',
+    })
+  })
   .post(
     '/comments/:commentId/reactions',
     zValidator('json', addCommentReactionRequestSchema),
@@ -308,6 +366,38 @@ const route = new Hono<{ Variables: { user: User } }>()
       return c.json(await assetService.getComment(commentId, user.id))
     },
   )
+  .patch('/comments/:commentId', zValidator('json', updateCommentRequestSchema), async (c) => {
+    const commentId = c.req.param('commentId')
+    const user = c.get('user')
+    const req = c.req.valid('json')
+
+    await authzService.hasPermission({
+      user,
+      permission: Permission.Read,
+      type: ResourceType.Comment,
+      id: commentId,
+    })
+
+    const updated = await assetService.updateComment({
+      commentId,
+      userId: user.id,
+      message: req.message,
+      isInternal: req.isInternal,
+      second: req.second,
+      attachmentIds: req.attachmentIds,
+    })
+
+    const context = await assetService.getAssetContext(updated.assetId)
+    await auditLogService.logAction({
+      action: AuditAction.comment_update,
+      teamId: context.teamId,
+      userId: user.id,
+      projectId: context.projectId,
+      itemId: commentId,
+    })
+
+    return c.json(updated)
+  })
   .delete('/comments/:commentId', async (c) => {
     const commentId = c.req.param('commentId')
     const user = c.get('user')
@@ -504,43 +594,25 @@ const route = new Hono<{ Variables: { user: User } }>()
         return c.text('No files found to download', 404)
       }
 
-      const createArchive =
-        typeof archiver === 'function' ? archiver : (archiver as any).default
-      const archive = createArchive('zip', { store: true })
-      const passThrough = new PassThrough()
-      archive.pipe(passThrough)
+      try {
+        const teamId = await projectService.getProjectTeam(projectId)
+        if (teamId) {
+          for (const file of files) {
+            await auditLogService.logAction({
+              action: AuditAction.file_download,
+              teamId,
+              userId: user.id,
+              projectId,
+              itemId: file.id,
+            })
+          }
+        }
+      } catch {
+        // Silently ignore audit logging errors
+      }
 
       const zipBaseName = query.name || 'download'
-
-      ;(async () => {
-        try {
-          for (const file of files) {
-            const asset = await prisma.asset.findUnique({
-              where: { id: file.id },
-              include: { storageKey: true },
-            })
-            if (asset?.storageKey?.key) {
-              const { stream } = await s3Service.getObjectStream(
-                process.env.S3_BUCKET || 'shumai',
-                asset.storageKey.key,
-              )
-              const entryName = file.relativePath || file.name
-              const nodeReadable = (stream as any).pipe ? stream : Readable.fromWeb(stream as any)
-              archive.append(nodeReadable, { name: entryName })
-            }
-          }
-          await archive.finalize()
-        } catch (streamErr) {
-          console.error('Error during zip archive streaming:', streamErr)
-          archive.abort()
-        }
-      })()
-
-      const webStream = Readable.toWeb(passThrough)
-      return c.body(webStream as any, 200, {
-        'Content-Type': 'application/zip',
-        'Content-Disposition': `attachment; filename="${encodeURIComponent(zipBaseName)}.zip"`,
-      })
+      return streamFilesAsZipResponse(c, files, zipBaseName)
     },
   )
   .post('/files/storage-paths', zValidator('json', getStoragePathsRequestSchema), async (c) => {
@@ -757,51 +829,132 @@ const route = new Hono<{ Variables: { user: User } }>()
       }
     }
 
-    const activities = logs.map((log) => {
-      let shareLink = null as { id: string; name: string; projectId?: string } | null
-      if (['share_create', 'share_update', 'file_shared'].includes(log.action)) {
-        if (log.via && shareLinksById.has(log.via)) {
-          shareLink = shareLinksById.get(log.via)!
-        } else if (log.itemId && shareLinksById.has(log.itemId)) {
-          shareLink = shareLinksById.get(log.itemId)!
-        } else if (log.itemId && shareLinksByRootFolder.has(log.itemId)) {
-          shareLink = shareLinksByRootFolder.get(log.itemId)!
-        } else if (log.itemId && shareLinkBySymlinkId.has(log.itemId)) {
-          shareLink = shareLinkBySymlinkId.get(log.itemId)!
-        } else if (log.itemId && shareLinksByTargetId.has(log.itemId)) {
-          const candidates = shareLinksByTargetId.get(log.itemId)!
-          if (candidates.length === 1) {
-            shareLink = candidates[0]
-          } else if (candidates.length > 1) {
-            const logTime = log.createdAt.getTime()
-            candidates.sort(
-              (a, b) =>
-                Math.abs(a.createdAt.getTime() - logTime) -
-                Math.abs(b.createdAt.getTime() - logTime),
-            )
-            shareLink = candidates[0]
+    const activities = await Promise.all(
+      logs.map(async (log) => {
+        let shareLink = null as { id: string; name: string; projectId?: string } | null
+        if (['share_create', 'share_update', 'file_shared'].includes(log.action)) {
+          if (log.via && shareLinksById.has(log.via)) {
+            shareLink = shareLinksById.get(log.via)!
+          } else if (log.itemId && shareLinksById.has(log.itemId)) {
+            shareLink = shareLinksById.get(log.itemId)!
+          } else if (log.itemId && shareLinksByRootFolder.has(log.itemId)) {
+            shareLink = shareLinksByRootFolder.get(log.itemId)!
+          } else if (log.itemId && shareLinkBySymlinkId.has(log.itemId)) {
+            shareLink = shareLinkBySymlinkId.get(log.itemId)!
+          } else if (log.itemId && shareLinksByTargetId.has(log.itemId)) {
+            const candidates = shareLinksByTargetId.get(log.itemId)!
+            if (candidates.length === 1) {
+              shareLink = candidates[0]
+            } else if (candidates.length > 1) {
+              const logTime = log.createdAt.getTime()
+              candidates.sort(
+                (a, b) =>
+                  Math.abs(a.createdAt.getTime() - logTime) -
+                  Math.abs(b.createdAt.getTime() - logTime),
+              )
+              shareLink = candidates[0]
+            }
+          } else if (shareLinks.length === 1) {
+            shareLink = {
+              id: shareLinks[0].id,
+              name: shareLinks[0].name,
+              projectId: shareLinks[0].projectId,
+            }
           }
-        } else if (shareLinks.length === 1) {
-          shareLink = {
-            id: shareLinks[0].id,
-            name: shareLinks[0].name,
-            projectId: shareLinks[0].projectId,
-          }
+        }
+
+        const userImage = log.user?.image ? ((await getAvatarUrl(log.user.image)) ?? null) : null
+
+        return {
+          id: log.id,
+          action: log.action,
+          createdAt: log.createdAt.toISOString(),
+          userId: log.userId,
+          user: log.user ? { ...log.user, image: userImage } : null,
+          agentId: log.agentId,
+          agent: log.agent ? { id: log.agent.id, name: log.agent.user.name } : null,
+          details: null as string | null,
+          shareLink,
+        }
+      }),
+    )
+
+    // Include share link activities (views, downloads, comments from share links)
+    const shareActivities = await prisma.shareActivity.findMany({
+      where: {
+        assetId: { in: Array.from(relatedItemIds) },
+      },
+      include: {
+        shareLink: {
+          select: { id: true, name: true, projectId: true },
+        },
+      },
+      orderBy: { id: 'desc' },
+      take: 100,
+    })
+
+    if (shareActivities.length > 0) {
+      const shareUserIds = Array.from(
+        new Set(shareActivities.map((sa) => sa.userId).filter((id): id is string => Boolean(id))),
+      )
+      const shareUsers =
+        shareUserIds.length > 0
+          ? await prisma.user.findMany({
+              where: { id: { in: shareUserIds } },
+              select: { id: true, name: true, image: true, email: true },
+            })
+          : []
+      const shareUsersById = new Map(
+        await Promise.all(
+          shareUsers.map(
+            async (u) =>
+              [
+                u.id,
+                {
+                  id: u.id,
+                  name: u.name,
+                  image: u.image ? ((await getAvatarUrl(u.image)) ?? null) : null,
+                  email: u.email,
+                },
+              ] as const,
+          ),
+        ),
+      )
+
+      const kindToAction = (kind: string) => {
+        switch (kind) {
+          case 'asset_viewed':
+          case 'share_viewed':
+            return 'file_view'
+          case 'asset_downloaded':
+            return 'file_download'
+          case 'comment_created':
+            return 'comment_create'
+          default:
+            return kind
         }
       }
 
-      return {
-        id: log.id,
-        action: log.action,
-        createdAt: log.createdAt.toISOString(),
-        userId: log.userId,
-        user: log.user,
-        agentId: log.agentId,
-        agent: log.agent ? { id: log.agent.id, name: log.agent.user.name } : null,
-        details: null as string | null,
-        shareLink,
+      for (const sa of shareActivities) {
+        activities.push({
+          id: `share-${sa.id}`,
+          action: kindToAction(sa.kind),
+          createdAt: sa.createdAt.toISOString(),
+          userId: sa.userId,
+          user: sa.userId ? (shareUsersById.get(sa.userId) ?? null) : null,
+          agentId: null,
+          agent: null,
+          details: 'share',
+          shareLink: sa.shareLink
+            ? {
+                id: sa.shareLink.id,
+                name: sa.shareLink.name,
+                projectId: sa.shareLink.projectId,
+              }
+            : null,
+        })
       }
-    })
+    }
 
     // Also include recent file views if not already in audit log
     const recentViews = await prisma.recentFileItem.findMany({
@@ -819,16 +972,18 @@ const route = new Hono<{ Variables: { user: User } }>()
       const hasSimilar = activities.some(
         (a) =>
           a.action === 'file_view' &&
+          !a.shareLink &&
           a.userId === rv.userId &&
           Math.abs(new Date(a.createdAt).getTime() - rv.viewedAt.getTime()) < 300000,
       )
       if (!hasSimilar) {
+        const rvImage = rv.user?.image ? ((await getAvatarUrl(rv.user.image)) ?? null) : null
         activities.push({
           id: `view-${rv.id}`,
           action: 'file_view',
           createdAt: rv.viewedAt.toISOString(),
           userId: rv.userId,
-          user: rv.user,
+          user: rv.user ? { ...rv.user, image: rvImage } : null,
           agentId: null,
           agent: null,
           details: null,

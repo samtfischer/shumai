@@ -1,7 +1,11 @@
-import { describe, expect, test } from 'vitest'
-import { AgentService } from './agent'
 import { prisma } from '@shumai/db'
 import { setupTestDbHooks } from '@shumai/db/test'
+import AdmZip from 'adm-zip'
+import { describe, expect, test, vi } from 'vitest'
+import { runnerService } from '../runner/runner-service'
+import { s3Service } from '../s3/s3'
+import { AgentService } from './agent'
+import { appendSessionEntries } from './session-test-utils'
 
 describe('AgentService', () => {
   setupTestDbHooks()
@@ -257,6 +261,109 @@ describe('AgentService', () => {
       expect(updated.user.image).toBe('files/01JK23456789ABCDEF01234567')
     })
 
+    test('Create and update Agent with runnerId and reset to null when runner is deleted', async () => {
+      const db = prisma
+      const svc = new AgentService()
+      const { team, provider, model } = await setupTestData(db)
+
+      const { runner } = await runnerService.createRunner(team.id, { name: 'Bound Runner' })
+      const otherTeam = await db.team.create({ data: { name: 'Other Team' } })
+      const { runner: otherRunner } = await runnerService.createRunner(otherTeam.id, {
+        name: 'Foreign Runner',
+      })
+
+      // Rejects runner from another team
+      await expect(
+        svc.createAgent({
+          teamId: team.id,
+          name: 'Bad Runner Agent',
+          type: 'chat',
+          enabled: true,
+          providerId: provider.id,
+          modelId: model.id,
+          runnerId: otherRunner.id,
+          thinkingLevel: 'off',
+        }),
+      ).rejects.toThrow('runner not found in team')
+
+      const agent = await svc.createAgent({
+        teamId: team.id,
+        name: 'Runner Agent',
+        type: 'chat',
+        enabled: true,
+        providerId: provider.id,
+        modelId: model.id,
+        runnerId: runner.id,
+        thinkingLevel: 'off',
+      })
+      expect(agent?.runnerId).toBe(runner.id)
+
+      // Clear runnerId back to null (use team default)
+      const cleared = await svc.updateAgent({
+        agentId: agent!.id,
+        name: 'Runner Agent',
+        type: 'chat',
+        enabled: true,
+        providerId: provider.id,
+        modelId: model.id,
+        runnerId: null,
+        thinkingLevel: 'off',
+      })
+      expect(cleared.runnerId).toBeNull()
+
+      // Bind again and delete runner -> onDelete: SetNull sets agent.runnerId to null
+      await svc.updateAgent({
+        agentId: agent!.id,
+        name: 'Runner Agent',
+        type: 'chat',
+        enabled: true,
+        providerId: provider.id,
+        modelId: model.id,
+        runnerId: runner.id,
+        thinkingLevel: 'off',
+      })
+      await runnerService.deleteRunner(team.id, runner.id)
+      const afterDelete = await db.agent.findUniqueOrThrow({ where: { id: agent!.id } })
+      expect(afterDelete.runnerId).toBeNull()
+    })
+
+    test('getSkillContent extracts SKILL.md from S3 zip archive without local disk cache', async () => {
+      const db = prisma
+      const svc = new AgentService()
+      const { team } = await setupTestData(db)
+
+      const asset = await db.asset.create({
+        data: {
+          name: 'skill.zip',
+          type: 'file',
+          status: 'uploaded',
+          storageKey: { create: { key: 'skills/zip-skill.zip' } },
+        },
+      })
+      const skill = await db.skill.create({
+        data: {
+          name: 'Zip Skill',
+          teamId: team.id,
+          assetId: asset.id,
+          hash: 'zip-hash',
+        },
+      })
+
+      const zip = new AdmZip()
+      zip.addFile('sub/SKILL.md', Buffer.from('# Zip Skill Docs', 'utf-8'))
+      const getObjectSpy = vi.spyOn(s3Service, 'getObject').mockResolvedValue({
+        buffer: zip.toBuffer(),
+        contentType: 'application/zip',
+      })
+
+      try {
+        const content = await svc.getSkillContent(skill.id)
+        expect(content).toBe('# Zip Skill Docs')
+      } finally {
+        getObjectSpy.mockRestore()
+      }
+    })
+
     test('Update Agent preserves deniedTools when omitted, and allows explicit empty array', async () => {
       const db = prisma
       const svc = new AgentService()
@@ -477,56 +584,23 @@ describe('AgentService', () => {
       expect(agents[0].modelRef).toBeDefined()
     })
 
-    test('getSessionEntries follows parentId across shared sessions', async () => {
-      const db = prisma
-      const svc = new AgentService()
-      const { agent } = await setupTestData(db)
-
-      const mainSession = await db.agentSession.create({
-        data: {
-          agentId: agent.id,
-          type: 'comment',
-          cwd: '/tmp',
-        },
+    test('getSessionEntries reads independent native session transcripts', async () => {
+      const { agent } = await setupTestData(prisma)
+      const main = await prisma.agentSession.create({
+        data: { agentId: agent.id, type: 'comment', cwd: '/tmp' },
       })
-
-      const threadSession = await db.agentSession.create({
-        data: {
-          agentId: agent.id,
-          type: 'comment',
-          cwd: '/tmp',
-        },
+      const thread = await prisma.agentSession.create({
+        data: { agentId: agent.id, type: 'comment', cwd: '/tmp' },
       })
-
-      const entry1 = await db.agentSessionEntry.create({
-        data: {
-          id: '01ENTRY0000000000000000001',
-          sessionId: mainSession.id,
-          type: 'message',
-          parentId: null,
-          data: { text: 'Main Entry 1' },
-        },
-      })
-
-      const entry2 = await db.agentSessionEntry.create({
-        data: {
-          id: '01ENTRY0000000000000000002',
-          sessionId: threadSession.id,
-          type: 'message',
-          parentId: entry1.id,
-          data: { text: 'Thread Entry 2' },
-        },
-      })
-
-      await db.agentSession.update({
-        where: { id: threadSession.id },
-        data: { leafId: entry2.id },
-      })
-
-      const entries = await svc.getSessionEntries({ sessionId: threadSession.id })
-      expect(entries).toHaveLength(2)
-      expect(entries[0].id).toBe(entry1.id)
-      expect(entries[1].id).toBe(entry2.id)
+      await appendSessionEntries(main.id, [
+        { kind: 'pi.user', model: [{ role: 'user', content: 'main', timestamp: 1 }] },
+      ])
+      const records = await appendSessionEntries(thread.id, [
+        { kind: 'pi.user', model: [{ role: 'user', content: 'copied context', timestamp: 1 }] },
+        { kind: 'pi.user', model: [{ role: 'user', content: 'thread', timestamp: 2 }] },
+      ])
+      await prisma.agentSession.delete({ where: { id: main.id } })
+      expect(await new AgentService().getSessionEntries({ sessionId: thread.id })).toEqual(records)
     })
 
     test('getSessionEntries dynamically attaches details.thread on custom_message entries with replies', async () => {
@@ -577,34 +651,23 @@ describe('AgentService', () => {
         },
       })
 
-      const entry = await db.agentSessionEntry.create({
-        data: {
-          id: rootComment.id,
-          sessionId: session.id,
-          type: 'custom_message',
-          parentId: null,
+      await appendSessionEntries(session.id, [
+        {
+          kind: 'shumai.message',
           data: {
-            customType: 'shumai_message',
-            content: 'Top-level comment',
-            display: true,
-            details: { user: { id: user.id, name: user.name } },
+            displayText: 'Top-level comment',
+            timestamp: 1,
+            context: { id: rootComment.id, thread: { id: rootComment.id, replyCount: 1 } },
+            sourceCommentId: rootComment.id,
           },
+          model: [{ role: 'user', content: 'Top-level comment', timestamp: 1 }],
         },
-      })
-
-      await db.agentSession.update({
-        where: { id: session.id },
-        data: { leafId: entry.id },
-      })
-
+      ])
       const entries = await svc.getSessionEntries({ sessionId: session.id })
       expect(entries).toHaveLength(1)
-      expect(entries[0].id).toBe(rootComment.id)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const entryDetails = (entries[0].entry as any).details
-      expect(entryDetails?.thread).toEqual({
-        id: rootComment.id,
-        replyCount: 1,
+      expect(entries[0]).toMatchObject({
+        kind: 'shumai.message',
+        data: { context: { thread: { id: rootComment.id, replyCount: 1 } } },
       })
     })
   })

@@ -1,14 +1,20 @@
-import { auditLogService } from '@shumai/core/src/auditLog/auditLog'
 import { prisma } from '@shumai/db'
-import { AuditAction } from '@shumai/dtos'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import { getCookie } from 'hono/cookie'
 import { zValidator } from '@hono/zod-validator'
 import { shareService } from '@shumai/core/src/share/share'
+import { shareActivityService } from '@shumai/core/src/share/share-activity'
 import { assetService } from '@shumai/core/src/asset/asset'
+import { commentFrameService } from '@shumai/core/src/comment/comment-frame'
 import { watermarkService } from '@shumai/core/src/watermark/watermark'
-import { paginationParamsSchema, assetTypeFilterSchema } from '@shumai/dtos'
+import {
+  paginationParamsSchema,
+  assetTypeFilterSchema,
+  commentFrameQuerySchema,
+  recordShareViewRequestSchema,
+} from '@shumai/dtos'
 import { z } from 'zod'
 import { metadataService } from '@shumai/core/src/metadata/metadata'
 import { FieldInfo } from '@shumai/dtos'
@@ -28,8 +34,7 @@ import {
 } from '@shumai/core/src/share/errors'
 import { s3Service } from '@shumai/core/src/s3/s3'
 import type { AssetInfo } from '@shumai/dtos'
-import archiver from 'archiver'
-import { PassThrough, Readable } from 'stream'
+import { streamFilesAsZipResponse } from './zip-download'
 
 /**
  * Replaces the served media entries with the watermarked proxy entries produced
@@ -120,6 +125,20 @@ async function applyWatermarkToAssetMedia(
   }
 }
 
+/**
+ * Keeps only the custom field values the share link is configured to show.
+ * Fields are hidden by default; `fieldVisibility` lists the keys turned on
+ * for this share, matching what `GET /shares/:shareId/fields` returns.
+ */
+function filterSharedFieldValues(asset: AssetInfo, fieldVisibility: unknown): AssetInfo {
+  if (!asset.fieldValues) return asset
+  const visibility = (fieldVisibility || {}) as Record<string, boolean>
+  return {
+    ...asset,
+    fieldValues: asset.fieldValues.filter((fv) => Boolean(visibility[fv.fieldId])),
+  }
+}
+
 const app = new Hono()
 
 function toFieldInfo(
@@ -138,6 +157,9 @@ function toFieldInfo(
 }
 
 export function handlePublicShareError(c: Context, err: unknown) {
+  if (err instanceof HTTPException) {
+    throw err
+  }
   if (err instanceof ShareLinkPasswordInvalidError) {
     return c.json({ error: 'Unauthorized' }, 401)
   }
@@ -161,7 +183,36 @@ const sharedChildrenRequestSchema = paginationParamsSchema.extend({
   assetType: assetTypeFilterSchema.optional().default('file'),
 })
 
+async function getPublicShareUserId(c: Context, shareId: string) {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (session?.user) return session.user.id
+
+  const token = getCookie(c, `shumai_guest_${shareId}`) || getCookie(c, 'shumai_guest')
+  const verified = token && verifyGuestToken(token, shareId)
+  if (!verified) return undefined
+
+  const guestUser = await userService.getUserById(verified.userId)
+  return guestUser?.guestEmail ? guestUser.id : undefined
+}
+
 const route = app
+  .post('/shares/:shareId/views', zValidator('json', recordShareViewRequestSchema), async (c) => {
+    const shareId = c.req.param('shareId')
+    const password = c.req.header('x-share-password')
+    const { assetId, isShareEntry } = c.req.valid('json')
+    try {
+      const share = await shareService.verifyPublicAccess(shareId, assetId, password)
+      const targetId =
+        assetId && assetId !== share.rootFolderId
+          ? await assetService.resolveLatestVersionId(assetId)
+          : undefined
+      const userId = await getPublicShareUserId(c, shareId)
+      await shareActivityService.recordView(shareId, { assetId: targetId, isShareEntry, userId })
+      return c.body(null, 204)
+    } catch (err) {
+      return handlePublicShareError(c, err)
+    }
+  })
   .get('/shares/:shareId/info', async (c) => {
     const shareId = c.req.param('shareId')
     const password = c.req.header('x-share-password')
@@ -227,13 +278,16 @@ const route = app
           order = parts[1]
         }
 
-        const res = await assetService.listChildren({
-          ...req,
-          assetId: folderId,
-          assetType: req.assetType || 'file',
-          sort,
-          order,
-        })
+        const res = await assetService.listChildren(
+          {
+            ...req,
+            assetId: folderId,
+            assetType: req.assetType || 'file',
+            sort,
+            order,
+          },
+          { excludeInternalComments: true },
+        )
 
         if (shareLink.watermarkConfigId && res.data.length > 0) {
           // Resolve symlink targets once and reuse for the media lookup, so each
@@ -265,6 +319,8 @@ const route = app
           }
         }
 
+        res.data = res.data.map((item) => filterSharedFieldValues(item, shareLink.fieldVisibility))
+
         return c.json(res)
       } catch (err) {
         return handlePublicShareError(c, err)
@@ -279,7 +335,10 @@ const route = app
     try {
       const shareLink = await shareService.verifyPublicAccess(shareId, fileId, password)
 
-      let asset = await assetService.getAsset({ assetId: fileId })
+      let asset = await assetService.getAsset(
+        { assetId: fileId },
+        { excludeInternalComments: true },
+      )
 
       // Only video/image/3d assets are subject to watermark protection; skip the
       // watermark lookup entirely for other media types (pdf, audio, ...).
@@ -303,19 +362,25 @@ const route = app
         asset.media.hls.url = `/api/shares/${shareLink.id}/files/${asset.id}/m3u8/master.m3u8${pwQuery}`
       }
 
-      return c.json(asset)
+      return c.json(filterSharedFieldValues(asset, shareLink.fieldVisibility))
     } catch (err) {
       return handlePublicShareError(c, err)
     }
   })
   .post(
     '/shares/:shareId/files/:fileId/download-url',
-    zValidator('json', z.object({ key: z.string().min(1) })),
+    zValidator(
+      'json',
+      z.object({
+        key: z.string().min(1),
+        purpose: z.enum(['download', 'prepare', 'clipboard']).default('download'),
+      }),
+    ),
     async (c) => {
       const shareId = c.req.param('shareId')
       const fileId = c.req.param('fileId')
       const password = c.req.header('x-share-password')
-      const { key } = c.req.valid('json')
+      const { key, purpose } = c.req.valid('json')
 
       try {
         const shareLink = await shareService.verifyPublicAccess(shareId, fileId, password)
@@ -328,25 +393,16 @@ const route = app
           return c.json({ error: 'Invalid key' }, 400)
         }
 
-        const url = await assetService.getDownloadUrl(fileId, key)
-
-        try {
-          const asset = await prisma.asset.findUnique({
-            where: { id: fileId },
-            select: { projectId: true, project: { select: { teamId: true } } },
+        const { url, assetId } = await assetService.getDownloadUrlWithAsset(fileId, key)
+        if (assetId !== fileId) await shareService.verifyPublicAccess(shareId, assetId, password)
+        if (purpose === 'download') {
+          const userId = await getPublicShareUserId(c, shareId)
+          await shareActivityService.recordEvent(shareId, {
+            kind: 'asset_downloaded',
+            assetId,
+            userId,
           })
-          if (asset?.project?.teamId) {
-            await auditLogService.logAction({
-              action: AuditAction.file_download,
-              teamId: asset.project.teamId,
-              projectId: asset.projectId || undefined,
-              itemId: fileId,
-            })
-          }
-        } catch {
-          // Silently ignore audit logging errors
         }
-
         return c.json({ url })
       } catch (err) {
         return handlePublicShareError(c, err)
@@ -367,25 +423,8 @@ const route = app
       const { ids } = c.req.valid('json')
 
       try {
-        const shareLink = await prisma.shareLink.findUnique({
-          where: { id: shareId },
-        })
-
-        if (!shareLink) {
-          throw new ShareLinkNotFoundError('Share link not found')
-        }
-
-        if (shareLink.isDisabled) {
-          throw new ShareLinkDisabledError('Share link is disabled')
-        }
-
-        if (shareLink.expireAt && shareLink.expireAt < new Date()) {
-          throw new ShareLinkExpiredError('Share link has expired')
-        }
-
-        if (shareLink.password && shareLink.password !== password) {
-          throw new ShareLinkPasswordInvalidError('Invalid password for share link')
-        }
+        const shareLink = await shareService.getShareLink(shareId)
+        await shareService.verifyPublicAccess(shareId, shareLink.rootFolderId, password)
 
         if (!shareLink.allowDownload) {
           throw new ShareLinkDownloadDisabledError('Download is disabled for this share link')
@@ -399,7 +438,7 @@ const route = app
               where: { parentId: shareLink.rootFolderId, isDeleted: false },
               select: { id: true },
             })
-            targetIds.push(...rootChildren.map((c) => c.id))
+            targetIds.push(...rootChildren.map((child) => child.id))
           } else {
             targetIds.push(id)
           }
@@ -411,24 +450,17 @@ const route = app
 
         const { files, skippedArchivedCount } = await assetService.getDownloadLinks(targetIds)
 
-        try {
-          if (shareLink.projectId) {
-            const teamId = await projectService.getProjectTeam(shareLink.projectId)
-            if (teamId) {
-              await auditLogService.logAction({
-                action: AuditAction.file_download,
-                teamId,
-                projectId: shareLink.projectId,
-                itemId: targetIds.length === 1 ? targetIds[0] : shareId,
-              })
-            }
-          }
-        } catch {
-          // Silently ignore audit logging errors
-        }
+        const assetKeys = await prisma.asset.findMany({
+          where: { id: { in: files.map((f) => f.id) } },
+          select: { id: true, storageKey: { select: { key: true } } },
+        })
+        const keyMap = new Map(assetKeys.map((a) => [a.id, a.storageKey?.key]))
 
         return c.json({
-          files,
+          files: files.map((f) => ({
+            ...f,
+            shareDownloadKey: keyMap.get(f.id),
+          })),
           ...(skippedArchivedCount > 0 ? { skippedArchivedCount } : {}),
         })
       } catch (err) {
@@ -452,31 +484,19 @@ const route = app
       const password = c.req.header('x-share-password') || query.password
 
       try {
-        const shareLink = await prisma.shareLink.findUnique({
-          where: { id: shareId },
-        })
-
-        if (!shareLink) {
-          throw new ShareLinkNotFoundError('Share link not found')
-        }
-
-        if (shareLink.isDisabled) {
-          throw new ShareLinkDisabledError('Share link is disabled')
-        }
-
-        if (shareLink.expireAt && shareLink.expireAt < new Date()) {
-          throw new ShareLinkExpiredError('Share link has expired')
-        }
-
-        if (shareLink.password && shareLink.password !== password) {
-          throw new ShareLinkPasswordInvalidError('Invalid password for share link')
-        }
+        const shareLink = await shareService.getShareLink(shareId)
+        await shareService.verifyPublicAccess(shareId, shareLink.rootFolderId, password)
 
         if (!shareLink.allowDownload) {
           throw new ShareLinkDownloadDisabledError('Download is disabled for this share link')
         }
 
-        const rawIds = query.ids ? query.ids.split(',').map((s) => s.trim()).filter(Boolean) : []
+        const rawIds = query.ids
+          ? query.ids
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : []
         const requestedIds = rawIds.length > 0 ? rawIds : [shareLink.rootFolderId]
         const targetIds: string[] = []
         for (const id of requestedIds) {
@@ -485,7 +505,7 @@ const route = app
               where: { parentId: shareLink.rootFolderId, isDeleted: false },
               select: { id: true },
             })
-            targetIds.push(...rootChildren.map((c) => c.id))
+            targetIds.push(...rootChildren.map((child) => child.id))
           } else {
             targetIds.push(id)
           }
@@ -500,43 +520,22 @@ const route = app
           return c.text('No files found to download', 404)
         }
 
-        const createArchive =
-          typeof archiver === 'function' ? archiver : (archiver as any).default
-        const archive = createArchive('zip', { store: true })
-        const passThrough = new PassThrough()
-        archive.pipe(passThrough)
+        try {
+          const userId = await getPublicShareUserId(c, shareId)
+          await shareActivityService.recordEvents(
+            shareId,
+            files.map((f) => ({
+              kind: 'asset_downloaded' as const,
+              assetId: f.id,
+              userId,
+            })),
+          )
+        } catch {
+          // Ignore activity logging errors so download streaming proceeds
+        }
 
         const zipBaseName = query.name || shareLink.name || 'download'
-
-        ;(async () => {
-          try {
-            for (const file of files) {
-              const asset = await prisma.asset.findUnique({
-                where: { id: file.id },
-                include: { storageKey: true },
-              })
-              if (asset?.storageKey?.key) {
-                const { stream } = await s3Service.getObjectStream(
-                  process.env.S3_BUCKET || 'shumai',
-                  asset.storageKey.key,
-                )
-                const entryName = file.relativePath || file.name
-                const nodeReadable = (stream as any).pipe ? stream : Readable.fromWeb(stream as any)
-                archive.append(nodeReadable, { name: entryName })
-              }
-            }
-            await archive.finalize()
-          } catch (streamErr) {
-            console.error('Error during zip archive streaming:', streamErr)
-            archive.abort()
-          }
-        })()
-
-        const webStream = Readable.toWeb(passThrough)
-        return c.body(webStream as any, 200, {
-          'Content-Type': 'application/zip',
-          'Content-Disposition': `attachment; filename="${encodeURIComponent(zipBaseName)}.zip"`,
-        })
+        return streamFilesAsZipResponse(c, files, zipBaseName)
       } catch (err) {
         return handlePublicShareError(c, err)
       }
@@ -555,28 +554,103 @@ const route = app
         await shareService.verifyPublicAccess(shareId, fileId, password)
 
         const targetFileId = await assetService.resolveTargetAssetId(fileId)
-        let userId: string | undefined
-        const session = await auth.api.getSession({
-          headers: c.req.raw.headers,
+        const userId = await getPublicShareUserId(c, shareId)
+        const res = await assetService.listComments(targetFileId, req, userId, {
+          excludeInternal: true,
         })
-        if (session?.user) {
-          userId = session.user.id
-        } else {
-          const cookieName = `shumai_guest_${shareId}`
-          const token = getCookie(c, cookieName) || getCookie(c, 'shumai_guest')
-          if (token) {
-            const verified = verifyGuestToken(token, shareId)
-            if (verified) {
-              const guestUser = await userService.getUserById(verified.userId)
-              if (guestUser && guestUser.guestEmail) {
-                userId = guestUser.id
-              }
-            }
-          }
-        }
-        const res = await assetService.listComments(targetFileId, req, userId)
         return c.json(res)
       } catch (err) {
+        return handlePublicShareError(c, err)
+      }
+    },
+  )
+  .get('/shares/:shareId/files/:fileId/comments/print', async (c) => {
+    const shareId = c.req.param('shareId')
+    const fileId = c.req.param('fileId')
+    const password = c.req.header('x-share-password') || c.req.query('password') || c.req.query('p')
+
+    try {
+      const shareLink = await shareService.verifyPublicAccess(shareId, fileId, password)
+      let asset = await assetService.getAsset(
+        { assetId: fileId },
+        { excludeInternalComments: true },
+      )
+      const targetAssetId = await assetService.resolveLatestVersionId(fileId)
+
+      if (
+        shareLink.watermarkConfigId &&
+        (asset.proxyType === 'video' || asset.proxyType === 'image' || asset.proxyType === '3d')
+      ) {
+        const wfMap = await watermarkService.getCompletedWatermarkMediaMap(
+          [targetAssetId],
+          shareLink.watermarkConfigId,
+        )
+        asset = await applyWatermarkToAssetMedia(
+          asset,
+          wfMap.get(targetAssetId) ?? null,
+          shareLink.id,
+          password,
+        )
+      }
+
+      const targetFileId = await assetService.resolveTargetAssetId(fileId)
+      const userId = await getPublicShareUserId(c, shareId)
+      const comments = await assetService.listAllComments(targetFileId, userId, {
+        excludeInternal: true,
+      })
+
+      // Scope breadcrumbs strictly to folders inside the share link root so private
+      // project and parent folder names are never leaked.
+      const ancestors = asset.ancestorFolders ?? []
+      const rootIndex = ancestors.findIndex((f) => f.id === shareLink.rootFolderId)
+      const scopedAncestors = rootIndex !== -1 ? ancestors.slice(0, rootIndex) : []
+      const scopedFolders = [...scopedAncestors]
+        .reverse()
+        .map((f) => f.name)
+        .filter((name): name is string => Boolean(name))
+      const breadcrumbs = shareLink.name ? [shareLink.name, ...scopedFolders] : scopedFolders
+
+      return c.json({
+        asset: {
+          ...filterSharedFieldValues(asset, shareLink.fieldVisibility),
+          ancestorFolders: scopedAncestors,
+        },
+        breadcrumbs,
+        comments,
+      })
+    } catch (err) {
+      return handlePublicShareError(c, err)
+    }
+  })
+  .get(
+    '/shares/:shareId/files/:fileId/comments/frame',
+    zValidator('query', commentFrameQuerySchema),
+    async (c) => {
+      const shareId = c.req.param('shareId')
+      const fileId = c.req.param('fileId')
+      const password =
+        c.req.header('x-share-password') || c.req.query('password') || c.req.query('p')
+      const { second, width } = c.req.valid('query')
+
+      try {
+        const shareLink = await shareService.verifyPublicAccess(shareId, fileId, password)
+        const targetFileId = await assetService.resolveTargetAssetId(fileId)
+        const result = await commentFrameService.extractFrame({
+          assetId: targetFileId,
+          second,
+          width,
+          watermarkConfigId: shareLink.watermarkConfigId,
+          signal: c.req.raw.signal,
+        })
+
+        return c.body(new Uint8Array(result.buffer), 200, {
+          'Content-Type': result.mimeType,
+          'Cache-Control': 'private, max-age=300',
+        })
+      } catch (err) {
+        if (err instanceof HTTPException) {
+          throw err
+        }
         return handlePublicShareError(c, err)
       }
     },
@@ -594,49 +668,36 @@ const route = app
         return c.json({ error: 'Attachments are not allowed on public share comments' }, 400)
       }
 
+      if (req.isInternal) {
+        return c.json({ error: 'Internal comments are not allowed on public share links' }, 400)
+      }
+
       try {
-        const shareLink = await shareService.getShareLink(shareId)
-        await shareService.verifyPublicAccess(shareId, fileId, password)
+        const shareLink = await shareService.verifyPublicAccess(shareId, fileId, password)
 
         const targetFileId = await assetService.resolveTargetAssetId(fileId)
 
         const teamId = await projectService.getProjectTeam(shareLink.projectId)
 
-        // Identify user
-        let userId: string | null = null
-        const session = await auth.api.getSession({
-          headers: c.req.raw.headers,
-        })
-
-        if (session?.user) {
-          userId = session.user.id
-        } else {
-          const cookieName = `shumai_guest_${shareId}`
-          const token = getCookie(c, cookieName) || getCookie(c, 'shumai_guest')
-          if (token) {
-            const verified = verifyGuestToken(token, shareId)
-            if (verified) {
-              const guestUser = await userService.getUserById(verified.userId)
-              if (guestUser && guestUser.guestEmail) {
-                userId = guestUser.id
-              }
-            }
-          }
-        }
+        const userId = await getPublicShareUserId(c, shareId)
 
         if (!userId) {
           return c.json({ error: 'Unauthorized' }, 401)
         }
 
-        const comment = await assetService.createComment({
-          assetId: targetFileId,
-          userId: userId,
-          replyToId: req.replyToId,
-          message: req.message,
-          annotations: req.annotations,
-          second: req.second,
-          attachmentIds: req.attachmentIds,
-        })
+        const comment = await assetService.createComment(
+          {
+            assetId: targetFileId,
+            userId,
+            replyToId: req.replyToId,
+            message: req.message,
+            annotations: req.annotations,
+            second: req.second,
+            attachmentIds: req.attachmentIds,
+            isInternal: false,
+          },
+          { shareLinkId: shareId },
+        )
 
         const notifType = req.replyToId ? 'reply_created' : 'comment_created'
 

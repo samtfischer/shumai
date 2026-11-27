@@ -9,6 +9,11 @@ import {
 import { metadataService } from '@shumai/core/src/metadata/metadata'
 import { getDerivedArtifactDirectory, stemFromKey } from '@shumai/core/src/utils/filename'
 import {
+  composeVideoChunkSprite,
+  sampleVideoChunkSprite,
+} from '@shumai/core/src/transcode/video-chunk-sprite'
+import { hasStoredVideoSprite } from '@shumai/core/src/transcode/video-sprite'
+import {
   gotenbergService,
   type GotenbergConvertOptions,
 } from '@shumai/core/src/gotenberg/gotenberg'
@@ -32,15 +37,17 @@ import { logger } from '@shumai/core/src/logger'
 import { ApplicationFailure, defineStep, getLocalTaskAbortSignal } from '@shumai/workflow-core'
 
 const baseExecFileAsync = promisify(execFile)
-const execFileAsync = (cmd: string, args: string[], options?: any) => {
+const execFileAsync = ((cmd: string, ...rest: unknown[]) => {
   const binaryMap: Record<string, string> = {
     ffmpeg: '/opt/homebrew/bin/ffmpeg',
     ffprobe: '/opt/homebrew/bin/ffprobe',
     cwebp: '/opt/homebrew/bin/cwebp',
   }
-  const resolved = binaryMap[cmd] || cmd
-  return baseExecFileAsync(resolved, args, options)
-}
+  const mapped = binaryMap[cmd]
+  const resolved = mapped && fs.existsSync(mapped) ? mapped : cmd
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- forwarding variadic execFile overloads
+  return (baseExecFileAsync as any)(resolved, ...rest)
+}) as typeof baseExecFileAsync
 
 function getActivityCancellationSignal(taskId?: string): AbortSignal | undefined {
   return getLocalTaskAbortSignal(taskId)
@@ -1589,23 +1596,99 @@ export const createAutofillTaskIfEnabledActivity = defineStep(
   },
 )
 
+async function ensureAssetNotPurgingByIdOrKey(assetId: string, assetKey?: string): Promise<void> {
+  const asset = await prisma.asset.findUnique({
+    where: { id: assetId },
+    select: { status: true, storageKey: { select: { status: true } } },
+  })
+  if (
+    asset &&
+    (asset.status === AssetStatus.pending_purge || asset.storageKey?.status === 'purging')
+  ) {
+    throw ApplicationFailure.create({
+      message: 'Asset or storage key has been purged or is pending purge',
+      nonRetryable: true,
+    })
+  }
+  if (assetKey) {
+    await ensureAssetNotPurging(assetKey)
+  }
+}
+
 export interface TranscodeVideoChunkParams {
+  taskId?: string
   assetId: string
   assetKey?: string
+  originalKey?: string
   filePath?: string
   startTime: number
   endTime: number
   format?: 'video' | 'frames'
+  fullSpriteKey?: string
+}
+
+async function uploadVideoChunkSprite(
+  params: TranscodeVideoChunkParams,
+  render: () => ReturnType<typeof composeVideoChunkSprite>,
+  signal?: AbortSignal,
+): Promise<PrismaJson.VideoChunkSprite | undefined> {
+  if (signal?.aborted) return
+  try {
+    const bucket = process.env.S3_BUCKET || 'shumai'
+    if (params.fullSpriteKey && (await hasStoredVideoSprite(bucket, params.fullSpriteKey))) return
+
+    if (signal?.aborted) return
+    const sprite = await render()
+    if (!sprite || signal?.aborted) return
+
+    const originalKey = params.originalKey ?? params.assetKey
+    const directory = getDerivedArtifactDirectory(originalKey ?? '', params.assetId)
+    const format = params.format ?? 'video'
+    const key = `${directory}/chunk-sprites/${params.assetId}/${format}-${params.startTime}-${params.endTime}.webp`
+    await ensureAssetNotPurgingByIdOrKey(params.assetId, originalKey)
+    const { image, ...layout } = sprite
+    await s3Service.putObject(bucket, key, image, image.length, 'image/webp')
+    return { key, ...layout }
+  } catch (err) {
+    if (!signal?.aborted) {
+      logger.warn(
+        { err, assetId: params.assetId, startTime: params.startTime, endTime: params.endTime },
+        'Failed to generate video chunk sprite',
+      )
+    }
+  }
 }
 
 export const transcodeVideoChunkActivity = defineStep(async function transcodeVideoChunkActivity(
   params: TranscodeVideoChunkParams,
-): Promise<{ chunkKey: string }> {
+): Promise<{ chunkKey: string; sprite?: PrismaJson.VideoChunkSprite }> {
   if (!params.filePath && !params.assetKey) {
     throw ApplicationFailure.create({
       message: 'Neither filePath nor assetKey was provided for video chunk transcoding',
       nonRetryable: true,
     })
+  }
+
+  const signal = getActivityCancellationSignal(params.taskId)
+  if (signal?.aborted) {
+    throw ApplicationFailure.create({
+      message: 'Video chunk transcoding cancelled',
+      nonRetryable: true,
+    })
+  }
+
+  const runFfmpeg = (args: string[]) =>
+    signal ? execFileAsync('ffmpeg', args, { signal }) : execFileAsync('ffmpeg', args)
+
+  const isAbortError = (err: unknown): boolean => {
+    const { code, message } = getErrorDetails(err)
+    const lowerMsg = message.toLowerCase()
+    return (
+      Boolean(signal?.aborted) ||
+      code === 'ABORT_ERR' ||
+      message.includes('aborted') ||
+      lowerMsg.includes('abort')
+    )
   }
 
   if (params.format === 'frames') {
@@ -1627,7 +1710,7 @@ export const transcodeVideoChunkActivity = defineStep(async function transcodeVi
       const fpsFilter = duration > 16 ? `fps=${16 / duration}` : 'fps=1'
       const vframesArgs = duration > 16 ? ['-vframes', '16'] : []
 
-      await execFileAsync('ffmpeg', [
+      await runFfmpeg([
         '-y',
         '-loglevel',
         'warning',
@@ -1667,13 +1750,26 @@ export const transcodeVideoChunkActivity = defineStep(async function transcodeVi
         archiveBytes.byteOffset,
         archiveBytes.byteLength,
       )
+      await ensureAssetNotPurgingByIdOrKey(params.assetId, params.assetKey)
       const key = `files/${params.assetId}/tmp-embedding-chunks/frames-${params.startTime}-${params.endTime}-${ulid()}.tar`
       await s3Service.putObject(bucket, key, archiveData, archiveData.length, 'application/x-tar')
 
-      return { chunkKey: key }
+      const sprite = await uploadVideoChunkSprite(
+        params,
+        () => composeVideoChunkSprite(frameFiles.map((file) => path.join(tmpDir, file))),
+        signal,
+      )
+      return sprite ? { chunkKey: key, sprite } : { chunkKey: key }
     } catch (err) {
       if (err instanceof ApplicationFailure) {
         throw err
+      }
+      if (isAbortError(err)) {
+        throw ApplicationFailure.create({
+          message: 'Video chunk transcoding cancelled',
+          nonRetryable: true,
+          cause: err instanceof Error ? err : undefined,
+        })
       }
       throw ApplicationFailure.create({
         message: `Failed to extract video chunk frames for ${params.startTime}-${params.endTime}: ${err instanceof Error ? err.message : String(err)}`,
@@ -1700,7 +1796,7 @@ export const transcodeVideoChunkActivity = defineStep(async function transcodeVi
 
     // Slice video segment using ffmpeg, force 1fps and remove audio for gemini-embedding-2 optimization
     // Note: -ss placed before -i for fast input seeking via demuxer Range requests
-    await execFileAsync('ffmpeg', [
+    await runFfmpeg([
       '-y',
       '-loglevel',
       'warning',
@@ -1729,15 +1825,29 @@ export const transcodeVideoChunkActivity = defineStep(async function transcodeVi
 
     const chunkData = fs.readFileSync(chunkTmp)
 
+    await ensureAssetNotPurgingByIdOrKey(params.assetId, params.assetKey)
+
     // Upload to S3
     const key = `files/${params.assetId}/tmp-embedding-chunks/chunk-${params.startTime}-${params.endTime}-${ulid()}.mp4`
 
     await s3Service.putObject(bucket, key, chunkData, chunkData.length, 'video/mp4')
 
-    return { chunkKey: key }
+    const sprite = await uploadVideoChunkSprite(
+      params,
+      () => sampleVideoChunkSprite(chunkTmp, params.endTime - params.startTime, signal),
+      signal,
+    )
+    return sprite ? { chunkKey: key, sprite } : { chunkKey: key }
   } catch (err) {
     if (err instanceof ApplicationFailure) {
       throw err
+    }
+    if (isAbortError(err)) {
+      throw ApplicationFailure.create({
+        message: 'Video chunk transcoding cancelled',
+        nonRetryable: true,
+        cause: err instanceof Error ? err : undefined,
+      })
     }
     throw ApplicationFailure.create({
       message: `Failed to transcode video chunk for ${params.startTime}-${params.endTime}: ${err instanceof Error ? err.message : String(err)}`,
@@ -1748,7 +1858,7 @@ export const transcodeVideoChunkActivity = defineStep(async function transcodeVi
       try {
         fs.unlinkSync(chunkTmp)
       } catch (e) {
-        console.error('Failed to cleanup local chunk file:', e)
+        logger.error({ err: e, chunkTmp }, 'Failed to cleanup local chunk file')
       }
     }
   }

@@ -67,6 +67,7 @@ apps/web/e2e/
 | Owner changes a team member role in the members dialog and permissions update | `tests/team/change-member-role.spec.ts` |
 | Owner manages resource quotas in settings and resets usage from the dashboard | `tests/team/quotas-settings.spec.ts` |
 | Owner creates an API token that is shown once, listed by hint, and authenticates API calls | `tests/team/api-tokens.spec.ts` |
+| Session logs stay within the dialog and scroll through long messages and expanded records on desktop and narrow screens | `tests/team/agent-session-logs.spec.ts` |
 
 ### project
 | Test | File |
@@ -76,8 +77,13 @@ apps/web/e2e/
 | Owner deletes a file, finds it in recently deleted, and restores it | `tests/project/delete-restore.spec.ts` |
 | Owner deletes a folder and still sees its contents preview and countdown in recently deleted | `tests/project/delete-restore.spec.ts` |
 | Owner deletes a version stack and restores it from recently deleted | `tests/project/delete-restore.spec.ts` |
-| Owner creates a share link from a file context menu and lands on the share page | `tests/project/create-share-link.spec.ts` |
+| Owner creates a share link from a file context menu, edits it in the quick dialog, and opens advanced settings | `tests/project/create-share-link.spec.ts` |
+| Owner creates a share link and adds to an existing share link from media view | `tests/project/create-share-link.spec.ts` |
 | Owner protects a share with a password; guests must enter it to view | `tests/project/share-password.spec.ts` |
+| Guests can unlock a protected printable comments link directly | `tests/project/share-password.spec.ts` |
+| Public page views and share activity appear in both management sidebars | `tests/project/share-activity.spec.ts` |
+| Opening a direct historical version link records the selected version | `tests/project/share-activity.spec.ts` |
+| Concurrent public opens count every view and deduplicate matching activity | `tests/project/share-activity.spec.ts` |
 | Owner creates a collection from the sidebar; the collection shows project files | `tests/project/create-collection.spec.ts` |
 | Owner invites a member to a project; the member only sees the invited project | `tests/project/invite-member.spec.ts` |
 | Owner changes a project member role in the members dialog and permissions update | `tests/project/change-member-role.spec.ts` |
@@ -94,6 +100,9 @@ apps/web/e2e/
 | Owner searches the file list by an English name keyword | `tests/project/search-file-list.spec.ts` |
 | Owner searches the file list by Chinese, Japanese, and Korean name keywords | `tests/project/search-file-list.spec.ts` |
 | Owner searches the file list with a keyword and a filter condition | `tests/project/search-file-list.spec.ts` |
+| Owner finds similar media and filters the results by type | `tests/project/search-file-list.spec.ts` |
+| Owner previews matched video ranges in both search dialogs | `tests/project/search-file-list.spec.ts` |
+| Owner submits a resized image with filters and can remove the attachment | `tests/project/search-file-list.spec.ts` |
 | Owner saves a search result as a collection | `tests/project/save-search-collection.spec.ts` |
 | Image share with watermark + download disabled: no download buttons on public list/detail pages, watermarked proxy served, download-url rejected | `tests/project/share-watermark-no-download.spec.ts` |
 | Video share with watermark + download disabled: no download buttons on public list/detail pages, watermarked proxy served, download-url rejected | `tests/project/share-watermark-no-download.spec.ts` |
@@ -109,6 +118,8 @@ apps/web/e2e/
 | Upload an image file, wait for transcode, and create a comment with draw | `tests/file/image-draw-comment.spec.ts` |
 | Upload a video file, wait for transcode, and create a comment with draw at a non-zero timestamp | `tests/file/video-draw-comment.spec.ts` |
 | Upload an audio file, wait for transcode, and create a comment at a non-zero timestamp | `tests/file/audio-timestamp-comment.spec.ts` |
+| Create internal and public comments, verify internal comments are hidden on public share links | `tests/file/internal-comment-and-edit.spec.ts` |
+| Author edits comment text, switches to internal, removes timestamp, and updates attachments | `tests/file/internal-comment-and-edit.spec.ts` |
 | Show a breathing poster preview and "Preparing..." while a video is still transcoding | `tests/file/processing-preview.spec.ts` |
 | Show a preparing circle before the poster is generated | `tests/file/processing-preview.spec.ts` |
 

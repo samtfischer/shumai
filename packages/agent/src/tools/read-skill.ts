@@ -1,8 +1,8 @@
-import { prisma } from '@shumai/db'
-import { Type } from 'typebox'
-import { type AgentTool } from '@earendil-works/pi-agent-core'
+import { type ToolRegistration as AgentTool } from '@earendil-works/pi-durable'
 import { agentService } from '@shumai/core/src/agent/agent'
 import { resolveEffectiveRole } from '@shumai/core/src/authz/authz'
+import { prisma } from '@shumai/db'
+import { Type } from 'typebox'
 
 const readSkillSchema = Type.Object({
   skillId: Type.String({ description: 'The ID of the skill to read' }),
@@ -17,15 +17,15 @@ const ROLE_HIERARCHY: Record<string, number> = {
 export const createReadSkillTool = (
   userId: string | undefined,
   onEnvsAdded: (envs: Record<string, string>) => void,
-  onSkillLoaded?: () => Promise<void> | void,
+  onSkillLoaded?: (skill: { id: string; assetId: string; hash: string }) => Promise<void> | void,
   enabledSkillIds?: string[],
   projectId?: string,
 ): AgentTool<typeof readSkillSchema, { skillId: string }> => ({
   name: 'read_skill',
-  label: 'Read Agent Skill',
+
   description: 'Downloads and reads an agent skill to understand how to use it.',
   parameters: readSkillSchema,
-  execute: async (_toolCallId, params) => {
+  execute: async (params) => {
     const skill = await prisma.skill.findUnique({
       where: { id: params.skillId },
     })
@@ -67,11 +67,11 @@ export const createReadSkillTool = (
     // Retrieve skill content using agentService
     const skillMdContent = await agentService.getSkillContent(params.skillId)
 
-    // Notify that a skill was successfully loaded (e.g. to enable restricted tools)
-    await onSkillLoaded?.()
+    // Notify that a skill was successfully loaded (e.g. to stage the skill on the runner)
+    await onSkillLoaded?.({ id: skill.id, assetId: skill.assetId, hash: skill.hash })
 
     return {
-      content: [{ type: 'text', text: skillMdContent }],
+      output: [{ type: 'text', text: skillMdContent }],
       details: { skillId: params.skillId },
     }
   },

@@ -57,12 +57,13 @@ export const ModelName = {
   Verification: 'Verification',
   AuthToken: 'AuthToken',
   Team: 'Team',
-  Sandbox: 'Sandbox',
+  Runner: 'Runner',
   Skill: 'Skill',
   TeamMember: 'TeamMember',
   Project: 'Project',
   ProjectMember: 'ProjectMember',
   ShareLink: 'ShareLink',
+  ShareActivity: 'ShareActivity',
   WatermarkConfig: 'WatermarkConfig',
   WatermarkTemplate: 'WatermarkTemplate',
   WatermarkFile: 'WatermarkFile',
@@ -86,6 +87,7 @@ export const ModelName = {
   AgentMcpServer: 'AgentMcpServer',
   McpServerCredential: 'McpServerCredential',
   AgentSession: 'AgentSession',
+  AgentSessionCommit: 'AgentSessionCommit',
   AgentSessionEntry: 'AgentSessionEntry',
   UserMetadata: 'UserMetadata',
   Model: 'Model',
@@ -215,17 +217,21 @@ export const TeamScalarFieldEnum = {
 export type TeamScalarFieldEnum = (typeof TeamScalarFieldEnum)[keyof typeof TeamScalarFieldEnum]
 
 
-export const SandboxScalarFieldEnum = {
+export const RunnerScalarFieldEnum = {
   id: 'id',
-  networkSandboxEnabled: 'networkSandboxEnabled',
-  allowedDomains: 'allowedDomains',
-  pendingDomains: 'pendingDomains',
+  name: 'name',
+  description: 'description',
+  keyPrefix: 'keyPrefix',
+  keyHash: 'keyHash',
+  isDefault: 'isDefault',
+  lastConnectedAt: 'lastConnectedAt',
+  lastDisconnectedAt: 'lastDisconnectedAt',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
   teamId: 'teamId'
 } as const
 
-export type SandboxScalarFieldEnum = (typeof SandboxScalarFieldEnum)[keyof typeof SandboxScalarFieldEnum]
+export type RunnerScalarFieldEnum = (typeof RunnerScalarFieldEnum)[keyof typeof RunnerScalarFieldEnum]
 
 
 export const SkillScalarFieldEnum = {
@@ -293,6 +299,8 @@ export const ShareLinkScalarFieldEnum = {
   defaultSortOrder: 'defaultSortOrder',
   viewMode: 'viewMode',
   fieldVisibility: 'fieldVisibility',
+  views: 'views',
+  lastViewedAt: 'lastViewedAt',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
   projectId: 'projectId',
@@ -303,6 +311,18 @@ export const ShareLinkScalarFieldEnum = {
 } as const
 
 export type ShareLinkScalarFieldEnum = (typeof ShareLinkScalarFieldEnum)[keyof typeof ShareLinkScalarFieldEnum]
+
+
+export const ShareActivityScalarFieldEnum = {
+  id: 'id',
+  shareLinkId: 'shareLinkId',
+  kind: 'kind',
+  userId: 'userId',
+  assetId: 'assetId',
+  createdAt: 'createdAt'
+} as const
+
+export type ShareActivityScalarFieldEnum = (typeof ShareActivityScalarFieldEnum)[keyof typeof ShareActivityScalarFieldEnum]
 
 
 export const WatermarkConfigScalarFieldEnum = {
@@ -418,6 +438,7 @@ export const AssetCommentScalarFieldEnum = {
   assetId: 'assetId',
   creatorId: 'creatorId',
   isCompleted: 'isCompleted',
+  isInternal: 'isInternal',
   completionLastChangedById: 'completionLastChangedById',
   replyToId: 'replyToId'
 } as const
@@ -451,6 +472,7 @@ export const AssetEmbeddingScalarFieldEnum = {
   id: 'id',
   startTime: 'startTime',
   endTime: 'endTime',
+  sprite: 'sprite',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
   assetId: 'assetId'
@@ -562,6 +584,7 @@ export const AgentScalarFieldEnum = {
   soul: 'soul',
   providerId: 'providerId',
   modelId: 'modelId',
+  runnerId: 'runnerId',
   teamId: 'teamId',
   config: 'config',
   createdAt: 'createdAt',
@@ -642,10 +665,22 @@ export const AgentSessionScalarFieldEnum = {
   type: 'type',
   name: 'name',
   createdAt: 'createdAt',
-  updatedAt: 'updatedAt'
+  updatedAt: 'updatedAt',
+  writerVersion: 'writerVersion',
+  accountedUsage: 'accountedUsage'
 } as const
 
 export type AgentSessionScalarFieldEnum = (typeof AgentSessionScalarFieldEnum)[keyof typeof AgentSessionScalarFieldEnum]
+
+
+export const AgentSessionCommitScalarFieldEnum = {
+  id: 'id',
+  sessionId: 'sessionId',
+  seq: 'seq',
+  data: 'data'
+} as const
+
+export type AgentSessionCommitScalarFieldEnum = (typeof AgentSessionCommitScalarFieldEnum)[keyof typeof AgentSessionCommitScalarFieldEnum]
 
 
 export const AgentSessionEntryScalarFieldEnum = {

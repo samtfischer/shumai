@@ -26,34 +26,73 @@ import { ulid } from 'ulid'
 import { LruTtlCache } from '../cache/lru-ttl-cache'
 import { detectSupportedMimeType } from '../utils/mime'
 
-export function signLocalUrl(bucket: string, key: string): string {
-  const secret = process.env.BETTER_AUTH_SECRET || 'shumai-local-storage-secret'
-  const hmac = crypto.createHmac('sha256', secret)
-  hmac.update(`${bucket}/${key}`)
-  const signature = hmac.digest('hex')
-  return `/api/upload/local?bucket=${encodeURIComponent(bucket)}&key=${encodeURIComponent(key)}&Signature=${signature}`
+export const DEFAULT_PRESIGNED_URL_EXPIRY_HOURS = 12
+
+export function getPresignedUrlExpirySeconds(method: string, expiresInSeconds?: number): number {
+  if (expiresInSeconds !== undefined) {
+    return expiresInSeconds
+  }
+  const raw =
+    method === 'PUT'
+      ? process.env.PRESIGNED_UPLOAD_URL_EXPIRES_IN?.trim() ||
+        process.env.PRESIGNED_URL_EXPIRES_IN?.trim()
+      : process.env.PRESIGNED_URL_EXPIRES_IN?.trim()
+
+  if (raw) {
+    const hours = Number(raw)
+    if (Number.isFinite(hours) && hours > 0) {
+      return Math.max(1, Math.round(hours * 3600))
+    }
+  }
+
+  return DEFAULT_PRESIGNED_URL_EXPIRY_HOURS * 3600
 }
 
-export function verifyLocalUrlSignature(bucket: string, key: string, signature: string): boolean {
+export function signLocalUrl(bucket: string, key: string, expiresInSeconds?: number): string {
+  const lifetimeSeconds = getPresignedUrlExpirySeconds('PUT', expiresInSeconds)
+  const expires = Math.floor(Date.now() / 1000) + lifetimeSeconds
   const secret = process.env.BETTER_AUTH_SECRET || 'shumai-local-storage-secret'
   const hmac = crypto.createHmac('sha256', secret)
-  hmac.update(`${bucket}/${key}`)
+  hmac.update(`PUT:${bucket}/${key}:${expires}`)
+  const signature = hmac.digest('hex')
+  return `/api/upload/local?bucket=${encodeURIComponent(bucket)}&key=${encodeURIComponent(key)}&Signature=${signature}&Expires=${expires}`
+}
+
+export function verifyLocalUrlSignature(
+  bucket: string,
+  key: string,
+  signature: string | undefined | null,
+  expiresStr: string | undefined | null,
+): boolean {
+  if (!signature || !expiresStr) return false
+  if (!/^-?\d+$/.test(expiresStr)) return false
+  const expires = parseInt(expiresStr, 10)
+  if (isNaN(expires)) return false
+
+  const now = Math.floor(Date.now() / 1000)
+  if (now > expires) return false
+
+  const secret = process.env.BETTER_AUTH_SECRET || 'shumai-local-storage-secret'
+  const hmac = crypto.createHmac('sha256', secret)
+  hmac.update(`PUT:${bucket}/${key}:${expires}`)
   const expected = hmac.digest('hex')
   try {
-    return crypto.timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(expected, 'hex'))
+    const sigBuf = Buffer.from(signature, 'hex')
+    const expBuf = Buffer.from(expected, 'hex')
+    if (sigBuf.length !== expBuf.length) return false
+    return crypto.timingSafeEqual(sigBuf, expBuf)
   } catch {
     return false
   }
 }
 
-export const DEFAULT_LOCAL_GET_EXPIRY_SECONDS = 12 * 3600
-
 export function signLocalGetUrl(
   bucket: string,
   key: string,
-  expiresInSeconds: number = DEFAULT_LOCAL_GET_EXPIRY_SECONDS,
+  expiresInSeconds?: number,
 ): { signature: string; expires: number } {
-  const expires = Math.floor(Date.now() / 1000) + expiresInSeconds
+  const lifetimeSeconds = getPresignedUrlExpirySeconds('GET', expiresInSeconds)
+  const expires = Math.floor(Date.now() / 1000) + lifetimeSeconds
   const secret = process.env.BETTER_AUTH_SECRET || 'shumai-local-storage-secret'
   const hmac = crypto.createHmac('sha256', secret)
   hmac.update(`GET:${bucket}/${key}:${expires}`)
@@ -68,6 +107,7 @@ export function verifyLocalGetUrlSignature(
   expiresStr: string | undefined | null,
 ): boolean {
   if (!signature || !expiresStr) return false
+  if (!/^-?\d+$/.test(expiresStr)) return false
   const expires = parseInt(expiresStr, 10)
   if (isNaN(expires)) return false
 
@@ -392,7 +432,7 @@ export interface S3Service {
     download?: boolean,
     filename?: string,
     internal?: boolean,
-    /** URL lifetime; defaults to PRESIGNED_UPLOAD_URL_EXPIRES_IN (12h) for PUT, or PRESIGNED_URL_EXPIRES_IN (5h) for GET, or DEFAULT_LOCAL_GET_EXPIRY_SECONDS (12h) for local. */
+    /** URL lifetime; defaults to PRESIGNED_UPLOAD_URL_EXPIRES_IN (12h, fallback PRESIGNED_URL_EXPIRES_IN) for PUT, or PRESIGNED_URL_EXPIRES_IN (12h) for GET and other methods. */
     expiresInSeconds?: number,
   ) => Promise<string>
   presignMultipart: (
@@ -664,21 +704,12 @@ export class S3StorageService implements S3Service {
     internal?: boolean,
     expiresInSeconds?: number,
   ): Promise<string> {
-    const defaultExpireHours =
-      method === 'PUT'
-        ? parseInt(
-            process.env.PRESIGNED_UPLOAD_URL_EXPIRES_IN ||
-              process.env.PRESIGNED_URL_EXPIRES_IN ||
-              '12',
-            10,
-          )
-        : parseInt(process.env.PRESIGNED_URL_EXPIRES_IN || '5', 10)
-    const lifetimeSeconds = expiresInSeconds ?? defaultExpireHours * 3600
-    // With an explicit (usually short) lifetime, only reuse a cached URL while it has at
-    // least half of its lifetime left, so callers never receive a nearly expired link.
-    const cacheTtlMs = expiresInSeconds ? (lifetimeSeconds * 1000) / 2 : lifetimeSeconds * 1000
+    const lifetimeSeconds = getPresignedUrlExpirySeconds(method, expiresInSeconds)
+    // Only reuse a cached URL while it has at least half of its lifetime left, so callers
+    // never receive a nearly expired link.
+    const cacheTtlMs = (lifetimeSeconds * 1000) / 2
 
-    const cacheKey = `${bucket}/${key}?download=${download || false}&filename=${filename || ''}&internal=${internal || false}&expires=${expiresInSeconds ?? 'default'}`
+    const cacheKey = `${bucket}/${key}?download=${download || false}&filename=${filename || ''}&internal=${internal || false}&expires=${lifetimeSeconds}`
     if (method === 'GET' && !download) {
       const cached = this.presignCache.get(cacheKey)
       if (cached) {
@@ -724,11 +755,7 @@ export class S3StorageService implements S3Service {
     key: string,
     request: S3SignRequest,
   ): Promise<{ url: string }> {
-    const expireHours = parseInt(
-      process.env.PRESIGNED_UPLOAD_URL_EXPIRES_IN || process.env.PRESIGNED_URL_EXPIRES_IN || '12',
-      10,
-    )
-    const expiresInSeconds = expireHours * 3600
+    const expiresInSeconds = getPresignedUrlExpirySeconds('PUT')
 
     let url: string
 
@@ -823,6 +850,11 @@ export class LocalStorageService implements S3Service {
   }
 
   private getFilePath(bucket: string, key: string): string {
+    // Object keys are flat names: a `..` segment must not be resolved into another
+    // object's path (S3 keeps it literally).
+    if (key.split(/[\\/]/).includes('..') || bucket.split(/[\\/]/).includes('..')) {
+      throw new Error(`Invalid path: potential path traversal detected`)
+    }
     const filePath = path.join(this.basePath, bucket, key)
     if (!filePath.startsWith(this.basePath)) {
       throw new Error(`Invalid path: potential path traversal detected`)
@@ -939,7 +971,6 @@ export class LocalStorageService implements S3Service {
     const filePath = this.getFilePath(bucket, key)
     try {
       await fs.promises.unlink(filePath)
-      return 1
     } catch (e: unknown) {
       if (e instanceof Error && (e as NodeJS.ErrnoException).code === 'ENOENT') {
         // Ignore if file doesn't exist
@@ -947,6 +978,24 @@ export class LocalStorageService implements S3Service {
       }
       throw e
     }
+
+    const bucketPath = path.resolve(this.basePath, bucket)
+    let directory = path.dirname(filePath)
+    // Preserve the bucket and its top-level directories, such as files/.
+    while (
+      directory.startsWith(`${bucketPath}${path.sep}`) &&
+      path.dirname(directory) !== bucketPath
+    ) {
+      try {
+        await fs.promises.rmdir(directory)
+      } catch (e: unknown) {
+        const code = e instanceof Error ? (e as NodeJS.ErrnoException).code : undefined
+        if (code === 'ENOTEMPTY' || code === 'EEXIST') break
+        if (code !== 'ENOENT') throw e
+      }
+      directory = path.dirname(directory)
+    }
+    return 1
   }
 
   async deletePrefix(bucket: string, prefix: string): Promise<number> {
@@ -995,16 +1044,33 @@ export class LocalStorageService implements S3Service {
   async listObjects(bucket: string, prefix: string): Promise<string[]> {
     const bucketDir = path.join(this.basePath, bucket)
     const keys: string[] = []
-
-    if (!fs.existsSync(bucketDir)) {
+    const directoryPrefix = prefix.slice(0, prefix.lastIndexOf('/') + 1)
+    const directory = path.join(bucketDir, directoryPrefix.slice(0, -1))
+    const relativeDirectory = path.relative(bucketDir, directory).split(path.sep).join('/')
+    if (
+      directoryPrefix &&
+      (!relativeDirectory ||
+        relativeDirectory === '..' ||
+        relativeDirectory.startsWith('../') ||
+        relativeDirectory + '/' !== directoryPrefix)
+    )
       return keys
-    }
 
+    const ignoreMissing = (error: unknown) => {
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+      )
+        return undefined
+      throw error
+    }
     const walkDir = async (currentDir: string) => {
-      const files = await fs.promises.readdir(currentDir)
+      const files = (await fs.promises.readdir(currentDir).catch(ignoreMissing)) ?? []
       for (const file of files) {
         const fullPath = path.join(currentDir, file)
-        const stat = await fs.promises.stat(fullPath)
+        const stat = await fs.promises.stat(fullPath).catch(ignoreMissing)
+        if (!stat) continue
 
         if (stat.isDirectory()) {
           await walkDir(fullPath)
@@ -1020,7 +1086,7 @@ export class LocalStorageService implements S3Service {
       }
     }
 
-    await walkDir(bucketDir)
+    await walkDir(directory)
     return keys
   }
 
@@ -1060,12 +1126,12 @@ export class LocalStorageService implements S3Service {
       throw new Error(`Invalid method: ${method}`)
     }
     if (method === 'PUT') {
-      return `${this.endpoint}${signLocalUrl(bucket, key)}`
+      return `${this.endpoint}${signLocalUrl(bucket, key, expiresInSeconds)}`
     }
 
-    const lifetimeSeconds = expiresInSeconds ?? DEFAULT_LOCAL_GET_EXPIRY_SECONDS
+    const lifetimeSeconds = getPresignedUrlExpirySeconds('GET', expiresInSeconds)
     const cacheTtlMs = (lifetimeSeconds * 1000) / 2
-    const cacheKey = `${bucket}/${key}?download=${download || false}&filename=${filename || ''}&expires=${expiresInSeconds ?? 'default'}`
+    const cacheKey = `${bucket}/${key}?download=${download || false}&filename=${filename || ''}&expires=${lifetimeSeconds}`
 
     if (method === 'GET' && !download) {
       const cached = this.presignCache.get(cacheKey)

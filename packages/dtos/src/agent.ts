@@ -1,5 +1,5 @@
-import { z } from 'zod'
 import { AgentType } from '@shumai/db/enums'
+import { z } from 'zod'
 
 export * from './agent-avatar'
 
@@ -36,6 +36,7 @@ export const agentInfoSchema = z.object({
   avatarPreset: z.string().optional(),
   providerId: z.string().optional(),
   modelId: z.string().optional(),
+  runnerId: z.string().nullable().optional(),
   thinkingLevel: thinkingLevelSchema.optional().default('off'),
   systemPrompt: z.string().optional(),
   soul: z.string().optional(),
@@ -54,6 +55,7 @@ const baseAgentRequest = z.object({
   avatar: z.string().optional(),
   providerId: z.string().optional(),
   modelId: z.string().optional(),
+  runnerId: z.string().nullable().optional(),
   thinkingLevel: thinkingLevelSchema.optional().default('off'),
   systemPrompt: z.string().optional(),
   soul: z.string().optional(),
@@ -123,13 +125,6 @@ export interface ListAgentsParams {
   teamId: string
   userId?: string
 }
-
-export const agentSessionEntrySchema = z.object({
-  id: z.string(),
-  sessionId: z.string(),
-  entry: z.unknown(),
-})
-export type AgentSessionEntryInfo = z.infer<typeof agentSessionEntrySchema>
 
 export const agentSessionSchema = z.object({
   id: z.string(),

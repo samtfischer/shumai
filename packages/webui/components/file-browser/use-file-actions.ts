@@ -1,6 +1,7 @@
 'use client'
 
 import { client } from '@/ui/api/client'
+import { requestShareDownload } from '@/ui/api/share-download'
 import type { AssetInfo } from '@shumai/dtos'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { InferRequestType, InferResponseType } from 'hono/client'
@@ -20,6 +21,24 @@ interface UseFileActionsProps {
   shareId?: string
 }
 
+async function requestShareDownloadUrl(
+  shareId: string,
+  fileId: string,
+  key: string,
+  purpose: 'prepare' | 'download',
+) {
+  const response = await requestShareDownload(shareId, fileId, key, purpose)
+  if (response.ok) return (await response.json()).url
+}
+
+type DownloadFile = {
+  id: string
+  name: string
+  url: string
+  relativePath?: string
+  shareDownloadKey?: string
+}
+
 export function useFileActions({
   teamId,
   projectId,
@@ -36,9 +55,7 @@ export function useFileActions({
   const [isDownloadDialogOpen, setIsDownloadDialogOpen] = useState(false)
   const [isLoadingLinks, setIsLoadingLinks] = useState(false)
   const [targetDownloadItems, setTargetDownloadItems] = useState<AssetInfo[]>([])
-  const [resolvedFiles, setResolvedFiles] = useState<
-    Array<{ id: string; name: string; url: string; relativePath?: string }>
-  >([])
+  const [resolvedFiles, setResolvedFiles] = useState<DownloadFile[]>([])
   const [skippedArchivedCount, setSkippedArchivedCount] = useState(0)
   const [archiveConfirmState, setArchiveConfirmState] = useState<{
     open: boolean
@@ -262,22 +279,19 @@ export function useFileActions({
         const targetIds =
           items.length > 0 ? items.map((i) => i.id!).filter(Boolean) : [assetId]
 
-        const res = await (client.api.shares[':shareId'] as any)['download-links'].$post(
-          {
-            param: { shareId },
-            json: { ids: targetIds },
+        const res = await fetch(`/api/shares/${encodeURIComponent(shareId)}/download-links`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-share-password': password,
           },
-          {
-            headers: {
-              'x-share-password': password,
-            },
-          },
-        )
+          body: JSON.stringify({ ids: targetIds }),
+        })
         if (!res.ok) {
           throw new Error('Failed to get download links')
         }
         const data = (await res.json()) as {
-          files: Array<{ id: string; name: string; url: string; relativePath?: string }>
+          files: DownloadFile[]
           skippedArchivedCount?: number
         }
         const skipped = data.skippedArchivedCount ?? 0
@@ -325,19 +339,14 @@ export function useFileActions({
         ? targetDownloadItems[0].name || 'download'
         : 'download'
 
-    let zipUrl = ''
-    if (isPublic && shareId) {
-      const params = new URLSearchParams()
-      if (targetIds.length > 0) params.set('ids', targetIds.join(','))
-      if (password) params.set('password', password)
-      if (zipName) params.set('name', zipName)
-      zipUrl = `/api/shares/${encodeURIComponent(shareId)}/download-zip?${params.toString()}`
-    } else {
-      const params = new URLSearchParams()
-      if (targetIds.length > 0) params.set('ids', targetIds.join(','))
-      if (zipName) params.set('name', zipName)
-      zipUrl = `/api/files/download-zip?${params.toString()}`
-    }
+    const params = new URLSearchParams()
+    if (targetIds.length > 0) params.set('ids', targetIds.join(','))
+    if (isPublic && shareId && password) params.set('password', password)
+    if (zipName) params.set('name', zipName)
+    const zipUrl =
+      isPublic && shareId
+        ? `/api/shares/${encodeURIComponent(shareId)}/download-zip?${params.toString()}`
+        : `/api/files/download-zip?${params.toString()}`
 
     const iframe = document.createElement('iframe')
     iframe.style.display = 'none'
@@ -438,9 +447,21 @@ export function useFileActions({
 
     const runQueue = async () => {
       const batchSize = 5
+      let failed = 0
       for (let i = 0; i < files.length; i += batchSize) {
         const chunk = files.slice(i, i + batchSize)
-        for (const file of chunk) {
+        const urls = await Promise.allSettled(
+          chunk.map((file) =>
+            shareId && file.shareDownloadKey
+              ? requestShareDownloadUrl(shareId, file.id, file.shareDownloadKey, 'download')
+              : file.url,
+          ),
+        )
+        for (const result of urls) {
+          if (result.status !== 'fulfilled' || !result.value) {
+            failed++
+            continue
+          }
           // Use a hidden iframe instead of an anchor with target="_blank".
           // Download URLs respond with Content-Disposition: attachment, so the
           // browser starts the download in the background: no flash of a tab
@@ -448,7 +469,7 @@ export function useFileActions({
           // the hidden iframe instead of navigating the SPA tab away.
           const iframe = document.createElement('iframe')
           iframe.style.display = 'none'
-          iframe.src = file.url
+          iframe.src = result.value
           document.body.appendChild(iframe)
           // Remove the iframe once the download has had time to start.
           window.setTimeout(() => iframe.remove(), 60_000)
@@ -457,7 +478,8 @@ export function useFileActions({
           await delay(600)
         }
       }
-      toast.success('All downloads initiated successfully')
+      if (failed > 0) toast.error(m.share_download_start_failed())
+      else toast.success('All downloads initiated successfully')
     }
 
     runQueue().catch((err) => {

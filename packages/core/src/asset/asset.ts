@@ -61,11 +61,13 @@ import { dedupeSymlinksToTarget } from './symlink'
 import { watermarkService } from '@shumai/core/src/watermark/watermark'
 import { generateKeyBetween } from 'jittered-fractional-indexing'
 import { getAvatarUrl } from '@shumai/core/src/user/avatar'
+import { shareActivityService } from '@shumai/core/src/share/share-activity'
 import { getAgentRequiredLevel, getRoleLevel } from '@shumai/core/src/agent/permissions'
 import { resolveEffectiveRole } from '@shumai/core/src/authz/authz'
 import { metadataService } from '@shumai/core/src/metadata/metadata'
 import { uploadService } from '@shumai/core/src/upload/upload'
 import path from 'path'
+import { decodeTime } from 'ulid'
 import { stemFromKey } from '@shumai/core/src/utils/filename'
 import { rewriteM3u8WithPresignedUrls } from '@shumai/core/src/transcode/transcode'
 
@@ -175,10 +177,17 @@ export class AssetService {
   async getDescendantFolderIds(folderId: string): Promise<string[]> {
     const rows = await this.prismaClient.$queryRaw<{ id: string }[]>`
       WITH RECURSIVE descendant AS (
-        SELECT id, parent_id FROM assets WHERE parent_id = ${folderId}
+        SELECT id, parent_id
+        FROM assets
+        WHERE parent_id = ${folderId}
+          AND type = 'folder'::"AssetType"
+          AND is_deleted = false
         UNION ALL
-        SELECT a.id, a.parent_id FROM assets a
+        SELECT a.id, a.parent_id
+        FROM assets a
         INNER JOIN descendant d ON a.parent_id = d.id
+        WHERE a.type = 'folder'::"AssetType"
+          AND a.is_deleted = false
       )
       SELECT id FROM descendant;
     `
@@ -734,7 +743,10 @@ export class AssetService {
     }
   }
 
-  async listChildren(req: ListChildrenRequest): Promise<PaginatedData<AssetInfo[]>> {
+  async listChildren(
+    req: ListChildrenRequest,
+    options?: { excludeInternalComments?: boolean },
+  ): Promise<PaginatedData<AssetInfo[]>> {
     let typesToQuery: AssetType[]
     if (req.assetType === 'file') {
       typesToQuery = [AssetType.file, AssetType.version_stack]
@@ -822,6 +834,7 @@ export class AssetService {
 
     const infos = await this.toAssetInfos(assets, undefined, {
       includeDeletedChildren: req.showDeleted,
+      excludeInternalComments: options?.excludeInternalComments,
     })
 
     return { data: infos, pageInfo }
@@ -1098,7 +1111,10 @@ export class AssetService {
     return this.getAsset({ assetId: asset.id })
   }
 
-  async getAsset(req: GetAssetRequest): Promise<AssetInfo> {
+  async getAsset(
+    req: GetAssetRequest,
+    options?: { excludeInternalComments?: boolean },
+  ): Promise<AssetInfo> {
     const a = await this.prismaClient.asset.findUnique({
       where: { id: req.assetId },
       include: assetInclude,
@@ -1121,7 +1137,9 @@ export class AssetService {
       afs.push({ id: row.id, name: row.name })
     }
 
-    const infos = await this.toAssetInfos([a])
+    const infos = await this.toAssetInfos([a], undefined, {
+      excludeInternalComments: options?.excludeInternalComments,
+    })
     const info = infos[0]
     info.ancestorFolders = afs
 
@@ -1584,7 +1602,9 @@ export class AssetService {
   private cleanupJobsRunning = false
 
   async startCleanupJob() {
+    if (this.cleanupJobsRunning) return
     this.cleanupJobsRunning = true
+    let nextGeneratedCleanupAt = 0
 
     const runCleanup = async () => {
       if (!this.cleanupJobsRunning) return
@@ -1594,6 +1614,11 @@ export class AssetService {
         await this.purgePendingAssets()
         await this.purgeUnreferencedStorageKeys()
         await watermarkService.purgeOrphanWatermarkConfigs()
+        const now = Date.now()
+        if (now >= nextGeneratedCleanupAt) {
+          nextGeneratedCleanupAt = now + 60 * 60 * 1000
+          await this.purgeExpiredGeneratedFiles()
+        }
       } catch (e: unknown) {
         console.error('Error in asset cleanup job:', e)
       }
@@ -1773,6 +1798,37 @@ export class AssetService {
     }
   }
 
+  private async purgeExpiredGeneratedFiles(retentionMs = 24 * 60 * 60 * 1000) {
+    const bucket = process.env.S3_BUCKET || 'shumai'
+    const keys = await s3Service.listObjects(bucket, 'temp/generated/')
+    if (keys.length === 0) return
+
+    const now = Date.now()
+    for (const key of keys) {
+      try {
+        const parts = key.split('/')
+        const idSegment = parts[2]
+        let createdAtMs: number | null = null
+        if (idSegment && /^[0-9A-HJKMNP-TV-Z]{26}$/i.test(idSegment)) {
+          try {
+            createdAtMs = decodeTime(idSegment.toUpperCase())
+          } catch {
+            createdAtMs = null
+          }
+        }
+        if (createdAtMs === null) {
+          const info = await s3Service.headObject(bucket, key)
+          createdAtMs = info.lastModified.getTime()
+        }
+        if (now - createdAtMs > retentionMs) {
+          await s3Service.deleteObject(bucket, key)
+        }
+      } catch (err) {
+        logger.warn({ err, key }, 'Failed to purge expired generated file')
+      }
+    }
+  }
+
   async restoreAssets(ids: string[]): Promise<void> {
     for (const id of ids) {
       await this.prismaClient.$transaction(async (tx) => {
@@ -1911,6 +1967,27 @@ export class AssetService {
     }
   }
 
+  private async lockCommentAttachments(
+    tx: Prisma.TransactionClient,
+    attachmentIds: string[],
+    owner?: { projectId: string | null; userId: string },
+  ): Promise<string[]> {
+    if (attachmentIds.length === 0) return []
+
+    // Lock the same rows in the same order when claiming or removing attachments.
+    const ownerFilter = owner
+      ? Prisma.sql`AND project_id IS NOT DISTINCT FROM ${owner.projectId} AND creator_id = ${owner.userId}`
+      : Prisma.empty
+    const attachments = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM assets
+      WHERE id IN (${Prisma.join(attachmentIds)}) AND type = 'attachment'
+      ${ownerFilter}
+      ORDER BY id
+      FOR NO KEY UPDATE
+    `
+    return attachments.map(({ id }) => id)
+  }
+
   /**
    * Creates a comment or reply. Mentions of agents (`<@agentId>`) start a chat with them
    * unless `triggerAgents` is false, which keeps an agent's own comments from starting
@@ -1918,7 +1995,7 @@ export class AssetService {
    */
   async createComment(
     req: CreateCommentRequest,
-    options: { triggerAgents?: boolean } = {},
+    options: { triggerAgents?: boolean; shareLinkId?: string } = {},
   ): Promise<CommentInfo> {
     const triggerAgents = options.triggerAgents ?? true
     let commentId = ''
@@ -1933,16 +2010,43 @@ export class AssetService {
 
       let actualReplyToId = req.replyToId
       let parentComment = null
+      let parentIsInternal = false
       if (req.replyToId) {
         parentComment = await tx.assetComment.findUnique({
           where: { id: req.replyToId },
-          include: { creator: true },
+          include: {
+            creator: true,
+            replyTo: { select: { id: true, isInternal: true } },
+          },
         })
+        if (options.shareLinkId) {
+          if (
+            !parentComment ||
+            parentComment.assetId !== a.id ||
+            parentComment.isInternal ||
+            parentComment.replyTo?.isInternal
+          ) {
+            throw new HTTPException(404, { message: 'Comment not found' })
+          }
+        }
         if (parentComment?.replyToId) {
           actualReplyToId = parentComment.replyToId
+          parentIsInternal = Boolean(parentComment.isInternal || parentComment.replyTo?.isInternal)
+        } else if (parentComment) {
+          parentIsInternal = parentComment.isInternal
         }
       }
 
+      const isInternal = options.shareLinkId
+        ? false
+        : parentIsInternal
+          ? true
+          : Boolean(req.isInternal)
+
+      const attachmentIds = await this.lockCommentAttachments(tx, req.attachmentIds, {
+        projectId: a.projectId,
+        userId: req.userId,
+      })
       const comment = await tx.assetComment.create({
         data: {
           assetId: a.id,
@@ -1951,27 +2055,28 @@ export class AssetService {
           annotation: req.annotations,
           second: req.second,
           replyToId: actualReplyToId,
+          isInternal,
         },
       })
       commentId = comment.id
 
-      for (const attachmentId of req.attachmentIds) {
-        const attachmentAsset = await tx.asset.findUnique({
-          where: { id: attachmentId },
+      if (attachmentIds.length > 0) {
+        // Read the links after acquiring the locks to see any claims that committed while waiting.
+        const unclaimed = await tx.asset.findMany({
+          where: { id: { in: attachmentIds }, commentAttachments: { none: {} } },
+          select: { id: true },
         })
-        if (
-          attachmentAsset &&
-          (attachmentAsset.type === AssetType.attachment ||
-            attachmentAsset.type === AssetType.file) &&
-          attachmentAsset.projectId === a.projectId
-        ) {
-          await tx.assetCommentAttachment.create({
-            data: {
-              assetId: attachmentAsset.id,
-              commentId: comment.id,
-            },
-          })
-        }
+        await tx.assetCommentAttachment.createMany({
+          data: unclaimed.map(({ id }) => ({ assetId: id, commentId: comment.id })),
+        })
+      }
+
+      if (options.shareLinkId) {
+        await shareActivityService.recordEvent(
+          options.shareLinkId,
+          { kind: 'comment_created', assetId: a.id, userId: req.userId },
+          tx,
+        )
       }
 
       if (!triggerAgents) return
@@ -2149,22 +2254,154 @@ export class AssetService {
     return this.getComment(commentId, userId)
   }
 
+  async updateComment(params: {
+    commentId: string
+    userId: string
+    message?: string
+    isInternal?: boolean
+    second?: number | null
+    attachmentIds?: string[]
+  }): Promise<CommentInfo> {
+    await this.prismaClient.$transaction(async (tx) => {
+      const comment = await tx.assetComment.findUnique({
+        where: { id: params.commentId },
+        select: {
+          id: true,
+          creatorId: true,
+          sessionId: true,
+          message: true,
+          annotation: true,
+          second: true,
+          isInternal: true,
+          attachments: { select: { assetId: true } },
+          replyTo: { select: { isInternal: true } },
+          asset: { select: { projectId: true } },
+        },
+      })
+
+      if (!comment) {
+        throw new HTTPException(404, { message: 'Comment not found' })
+      }
+
+      if (comment.sessionId !== null || comment.creatorId !== params.userId) {
+        throw new HTTPException(403, { message: 'Only the comment author can edit this comment' })
+      }
+
+      if (comment.replyTo?.isInternal && params.isInternal === false) {
+        throw new HTTPException(400, {
+          message: 'Cannot make a reply public when its parent comment is internal',
+        })
+      }
+
+      const existingAttachmentIds = comment.attachments.map(({ assetId }) => assetId)
+      const existingSet = new Set(existingAttachmentIds)
+
+      let toAdd: string[] = []
+      let toRemove: string[] = []
+      let keptCount = existingAttachmentIds.length
+
+      if (params.attachmentIds !== undefined) {
+        const desiredIds = Array.from(new Set(params.attachmentIds))
+        const desiredSet = new Set(desiredIds)
+        toAdd = desiredIds.filter((id) => !existingSet.has(id))
+        toRemove = existingAttachmentIds.filter((id) => !desiredSet.has(id))
+        keptCount = existingAttachmentIds.filter((id) => desiredSet.has(id)).length
+      }
+
+      const idsToLock = Array.from(new Set([...toAdd, ...toRemove]))
+      let claimedToAdd: string[] = []
+      let lockedToRemove: string[] = []
+
+      if (idsToLock.length > 0) {
+        const lockedRows = await tx.$queryRaw<
+          { id: string; projectId: string | null; creatorId: string | null }[]
+        >`
+          SELECT id, project_id AS "projectId", creator_id AS "creatorId" FROM assets
+          WHERE id IN (${Prisma.join(idsToLock)}) AND type = 'attachment'
+          ORDER BY id
+          FOR NO KEY UPDATE
+        `
+        const toAddSet = new Set(toAdd)
+        const toRemoveSet = new Set(toRemove)
+        const ownedToAdd = lockedRows
+          .filter(
+            (row) =>
+              toAddSet.has(row.id) &&
+              row.projectId === comment.asset.projectId &&
+              row.creatorId === params.userId,
+          )
+          .map((row) => row.id)
+
+        lockedToRemove = lockedRows.filter((row) => toRemoveSet.has(row.id)).map((row) => row.id)
+
+        if (ownedToAdd.length > 0) {
+          const unclaimed = await tx.asset.findMany({
+            where: { id: { in: ownedToAdd }, commentAttachments: { none: {} } },
+            select: { id: true },
+          })
+          claimedToAdd = unclaimed.map(({ id }) => id)
+        }
+      }
+
+      const finalMessage = params.message !== undefined ? params.message : (comment.message ?? '')
+      const hasAnnotations = Array.isArray(comment.annotation) && comment.annotation.length > 0
+      const finalAttachmentCount = keptCount + claimedToAdd.length
+
+      if (!finalMessage.trim() && finalAttachmentCount === 0 && !hasAnnotations) {
+        throw new HTTPException(400, { message: 'Comment cannot be empty' })
+      }
+
+      if (toRemove.length > 0) {
+        await tx.assetCommentAttachment.deleteMany({
+          where: {
+            commentId: params.commentId,
+            assetId: { in: toRemove },
+          },
+        })
+        if (lockedToRemove.length > 0) {
+          await tx.asset.deleteMany({
+            where: { id: { in: lockedToRemove }, commentAttachments: { none: {} } },
+          })
+        }
+      }
+
+      if (claimedToAdd.length > 0) {
+        await tx.assetCommentAttachment.createMany({
+          data: claimedToAdd.map((assetId) => ({ assetId, commentId: params.commentId })),
+        })
+      }
+
+      const updateData: Prisma.AssetCommentUpdateInput = {}
+      if (params.message !== undefined) {
+        updateData.message = params.message
+      }
+      if (params.isInternal !== undefined) {
+        updateData.isInternal = params.isInternal
+      }
+      if (params.second !== undefined) {
+        updateData.second = params.second
+      }
+
+      if (Object.keys(updateData).length > 0) {
+        await tx.assetComment.update({
+          where: { id: params.commentId },
+          data: updateData,
+        })
+      }
+    })
+
+    return this.getComment(params.commentId, params.userId)
+  }
+
   async deleteComment({ commentId, userId }: { commentId: string; userId: string }): Promise<void> {
     const comment = await this.prismaClient.assetComment.findUnique({
       where: { id: commentId },
-      include: {
-        attachments: {
-          include: {
-            asset: {
-              include: {
-                storageKey: true,
-              },
-            },
-          },
-        },
+      select: {
+        creatorId: true,
+        attachments: { select: { assetId: true } },
         asset: {
           select: {
-            project: { select: { id: true, teamId: true } },
+            project: { select: { teamId: true } },
           },
         },
       },
@@ -2202,75 +2439,70 @@ export class AssetService {
       throw new HTTPException(403, { message: 'You do not have permission to delete this comment' })
     }
 
-    // Clean up attachment files from S3/storage and delete their DB records
-    const bucket = process.env.S3_BUCKET || 'shumai'
-    for (const att of comment.attachments) {
-      const asset = att.asset
-      if (asset.storageKey) {
-        try {
-          await s3Service.deleteObject(bucket, asset.storageKey.key)
-        } catch (err) {
-          logger.error({ err, assetId: asset.id }, 'Failed to delete attachment file from S3')
-        }
+    await this.prismaClient.$transaction(async (tx) => {
+      const attachmentIds = await this.lockCommentAttachments(
+        tx,
+        comment.attachments.map(({ assetId }) => assetId),
+      )
+      await tx.assetComment.delete({ where: { id: commentId } })
+
+      if (attachmentIds.length > 0) {
+        // The storage cleanup job removes objects once every asset using their storage key is gone.
+        await tx.asset.deleteMany({
+          where: { id: { in: attachmentIds }, commentAttachments: { none: {} } },
+        })
       }
-
-      await this.prismaClient.asset.delete({
-        where: { id: asset.id },
-      })
-
-      if (asset.storageKey) {
-        await this.prismaClient.storageKey
-          .delete({
-            where: { id: asset.storageKey.id },
-          })
-          .catch(() => {
-            // Silently ignore if already deleted
-          })
-      }
-    }
-
-    await this.prismaClient.assetComment.delete({
-      where: { id: commentId },
     })
+  }
+
+  private getCommentInclude(options?: { excludeInternal?: boolean }) {
+    return {
+      creator: true,
+      completionLastChangedBy: true,
+      asset: { include: { storageKey: true } },
+      attachments: { include: { asset: { include: { storageKey: true } } } },
+      reactions: {
+        include: {
+          user: { select: { id: true, name: true } },
+        },
+        orderBy: { createdAt: 'asc' as const },
+      },
+      replies: {
+        ...(options?.excludeInternal ? { where: { isInternal: false } } : {}),
+        include: {
+          creator: true,
+          completionLastChangedBy: true,
+          attachments: { include: { asset: { include: { storageKey: true } } } },
+          reactions: {
+            include: {
+              user: { select: { id: true, name: true } },
+            },
+            orderBy: { createdAt: 'asc' as const },
+          },
+        },
+        orderBy: { id: 'asc' as const },
+      },
+    }
   }
 
   async listComments(
     assetId: string,
     params: PaginationParams,
     requestingUserId?: string,
+    options?: { excludeInternal?: boolean },
   ): Promise<PaginatedData<CommentInfo[]>> {
     const resolvedAssetId = await this.resolveLatestVersionId(assetId)
+    const where: Prisma.AssetCommentWhereInput = {
+      assetId: resolvedAssetId,
+      replyToId: null,
+      ...(options?.excludeInternal ? { isInternal: false } : {}),
+    }
 
     const { data: comments, pageInfo } = await paginateQuery(
       async (skip, take) => {
         return this.prismaClient.assetComment.findMany({
-          where: { assetId: resolvedAssetId, replyToId: null },
-          include: {
-            creator: true,
-            completionLastChangedBy: true,
-            asset: { include: { storageKey: true } },
-            attachments: { include: { asset: { include: { storageKey: true } } } },
-            reactions: {
-              include: {
-                user: { select: { id: true, name: true } },
-              },
-              orderBy: { createdAt: 'asc' },
-            },
-            replies: {
-              include: {
-                creator: true,
-                completionLastChangedBy: true,
-                attachments: { include: { asset: { include: { storageKey: true } } } },
-                reactions: {
-                  include: {
-                    user: { select: { id: true, name: true } },
-                  },
-                  orderBy: { createdAt: 'asc' },
-                },
-              },
-              orderBy: { id: 'asc' },
-            },
-          },
+          where,
+          include: this.getCommentInclude(options),
           skip,
           take,
           orderBy: { id: 'asc' },
@@ -2278,7 +2510,7 @@ export class AssetService {
       },
       async () =>
         this.prismaClient.assetComment.count({
-          where: { assetId: resolvedAssetId, replyToId: null },
+          where,
         }),
       params,
     )
@@ -2286,6 +2518,36 @@ export class AssetService {
     const infos = await Promise.all(comments.map((c) => this.toCommentInfo(c, requestingUserId)))
 
     return { data: infos, pageInfo }
+  }
+
+  async listAllComments(
+    assetId: string,
+    requestingUserId?: string,
+    options?: { excludeInternal?: boolean },
+  ): Promise<CommentInfo[]> {
+    const resolvedAssetId = await this.resolveLatestVersionId(assetId)
+
+    const comments = await this.prismaClient.assetComment.findMany({
+      where: {
+        assetId: resolvedAssetId,
+        replyToId: null,
+        ...(options?.excludeInternal ? { isInternal: false } : {}),
+      },
+      include: this.getCommentInclude(options),
+      orderBy: { id: 'asc' },
+    })
+
+    return Promise.all(comments.map((c) => this.toCommentInfo(c, requestingUserId)))
+  }
+
+  async getProjectNameForAsset(assetId: string): Promise<string | null> {
+    const asset = await this.prismaClient.asset.findUnique({
+      where: { id: assetId },
+      select: {
+        project: { select: { name: true } },
+      },
+    })
+    return asset?.project?.name ?? null
   }
 
   async exportComments(
@@ -2386,9 +2648,10 @@ export class AssetService {
   async toAssetInfos(
     assets: AssetWithIncludes[],
     previewFormat?: PreviewFormat,
-    options?: { includeDeletedChildren?: boolean },
+    options?: { includeDeletedChildren?: boolean; excludeInternalComments?: boolean },
   ): Promise<AssetInfo[]> {
     const includeDeletedChildren = options?.includeDeletedChildren ?? false
+    const excludeInternalComments = options?.excludeInternalComments ?? false
     const stackIds = new Set<string>()
 
     for (const a of assets) {
@@ -2478,6 +2741,12 @@ export class AssetService {
             by: ['assetId'],
             where: {
               assetId: { in: Array.from(commentTargetIds) },
+              ...(excludeInternalComments
+                ? {
+                    isInternal: false,
+                    OR: [{ replyToId: null }, { replyTo: { isInternal: false } }],
+                  }
+                : {}),
             },
             _count: { _all: true },
           })
@@ -2685,8 +2954,8 @@ export class AssetService {
         proxyType,
         latestChildren,
         preview,
-        createdAt: a.createdAt.toISOString(),
-        updatedAt: a.updatedAt.toISOString(),
+        createdAt: latestVersion.createdAt.toISOString(),
+        updatedAt: latestVersion.updatedAt.toISOString(),
         deletedAt: a.deletedAt ? a.deletedAt.toISOString() : null,
         projectId: a.projectId,
         creator,
@@ -2793,7 +3062,7 @@ export class AssetService {
   }
 
   async getDownloadLinks(ids: string[]): Promise<{
-    files: Array<{ id: string; name: string; url: string }>
+    files: Array<{ id: string; name: string; url: string; relativePath?: string }>
     skippedArchivedCount: number
   }> {
     if (ids.length === 0) return { files: [], skippedArchivedCount: 0 }
@@ -3041,7 +3310,7 @@ export class AssetService {
     )
 
     const filteredLinks = downloadLinks.filter(
-      (link): link is { id: string; name: string; url: string; relativePath?: string } => !!link,
+      (link): link is { id: string; name: string; url: string; relativePath: string } => !!link,
     )
 
     return {
@@ -3121,6 +3390,10 @@ export class AssetService {
    * that belong to an asset they have access to.
    */
   async getDownloadUrl(assetId: string, key: string): Promise<string> {
+    return (await this.getDownloadUrlWithAsset(assetId, key)).url
+  }
+
+  async getDownloadUrlWithAsset(assetId: string, key: string) {
     const targetAssetId = await this.resolveLatestVersionId(assetId)
     const asset = await this.prismaClient.asset.findUnique({
       where: { id: targetAssetId },
@@ -3141,6 +3414,7 @@ export class AssetService {
       throw new Error('Key does not belong to this asset')
     }
 
+    let signedAssetId = asset.id
     let storageKey = asset.storageKey.key
     let assetDir = storageKey.substring(0, storageKey.lastIndexOf('/') + 1)
     let targetName = asset.name
@@ -3156,12 +3430,14 @@ export class AssetService {
           storageKey: { key: { startsWith: key.substring(0, key.lastIndexOf('/') + 1) } },
         },
         select: {
+          id: true,
           name: true,
           status: true,
           storageKey: { select: { key: true, isArchived: true } },
         },
       })
       if (sibling?.storageKey?.key) {
+        signedAssetId = sibling.id
         storageKey = sibling.storageKey.key
         assetDir = storageKey.substring(0, storageKey.lastIndexOf('/') + 1)
         targetStatus = sibling.status
@@ -3217,7 +3493,14 @@ export class AssetService {
       }
     }
 
-    return s3Service.presign(process.env.S3_BUCKET || 'shumai', key, 'GET', true, downloadFilename)
+    const url = await s3Service.presign(
+      process.env.S3_BUCKET || 'shumai',
+      key,
+      'GET',
+      true,
+      downloadFilename,
+    )
+    return { url, assetId: signedAssetId }
   }
 
   async archiveAssets(
@@ -3427,6 +3710,7 @@ export class AssetService {
       updatedAt: c.updatedAt.toISOString(),
       sessionId: c.sessionId,
       isCompleted: c.isCompleted,
+      isInternal: c.isInternal,
       completionLastChangedBy,
       reactionCounts,
     }

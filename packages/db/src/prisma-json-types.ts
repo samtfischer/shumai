@@ -3,10 +3,20 @@ export {}
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace PrismaJson {
-    export type PiSessionEntryData = Omit<
-      import('@earendil-works/pi-agent-core').SessionTreeEntry,
-      'id' | 'type' | 'parentId' | 'timestamp'
-    >
+    export interface AgentSessionCommitData {
+      version: 1
+      writes: import('./generated/prisma/internal/prismaNamespace').JsonValue[]
+    }
+
+    export interface AgentSessionUsage {
+      inputTokens: number
+      outputTokens: number
+      cacheReadTokens: number
+      totalTokens: number
+      cost: number
+    }
+
+    export type PiSessionEntryData = { [key: string]: unknown }
 
     export type ShumaiMessageContext = import('@shumai/dtos').ShumaiMessageContext
 
@@ -207,6 +217,8 @@ declare global {
       resolutions: VideoTranscode[]
     }
 
+    export type VideoChunkSprite = import('@shumai/dtos').SpriteLayout & { key: string }
+
     export interface MediaInfo {
       duration: number
       filesize: number
@@ -350,6 +362,16 @@ declare global {
       annotations?: AnnotationList | null
     }
 
+    export interface VideoChunksSpec {
+      parentTaskId?: string
+      assetKey?: string
+      format?: 'video' | 'frames'
+      chunks: Array<{
+        startTime: number
+        endTime: number
+      }>
+    }
+
     export interface WorkflowTaskPayload {
       projectId: string
       transcode?: TaskSpec
@@ -360,6 +382,7 @@ declare global {
       screenshot?: ScreenshotSpec
       imageAnnotation?: ImageAnnotationSpec
       pdfPages?: PdfPagesSpec
+      videoChunks?: VideoChunksSpec
       /** Render that produced this result, if any (set by the read_asset pipeline). */
       assetRead?: AssetReadRequest
       watermark?: WatermarkTaskPayload

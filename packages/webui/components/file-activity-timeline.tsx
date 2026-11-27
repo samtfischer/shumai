@@ -214,7 +214,9 @@ export function FileActivityTimeline({ fileId, isPublic = false }: FileActivityT
                     {item.shareLink ? (
                       <>
                         <span className="text-muted-foreground">
-                          {m.added_to_share_link()}
+                          {['share_create', 'share_update', 'file_shared'].includes(item.action)
+                            ? m.added_to_share_link()
+                            : `${config.label} ${m.via_share_link()}`}
                         </span>{' '}
                         {item.shareLink.projectId ? (
                           <Link

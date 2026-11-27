@@ -154,6 +154,7 @@ export const WorkflowTaskType = {
   transcode_image_annotation: 'transcode_image_annotation',
   transcode_watermark: 'transcode_watermark',
   transcode_3d: 'transcode_3d',
+  transcode_video_chunks: 'transcode_video_chunks',
   ai_metadata_autofill: 'ai_metadata_autofill',
   chat: 'chat',
   ai_embedding: 'ai_embedding',
@@ -265,6 +266,16 @@ export const KanbanTaskEventType = {
 } as const
 
 export type KanbanTaskEventType = (typeof KanbanTaskEventType)[keyof typeof KanbanTaskEventType]
+
+
+export const ShareActivityKind = {
+  share_viewed: 'share_viewed',
+  asset_viewed: 'asset_viewed',
+  asset_downloaded: 'asset_downloaded',
+  comment_created: 'comment_created'
+} as const
+
+export type ShareActivityKind = (typeof ShareActivityKind)[keyof typeof ShareActivityKind]
 
 
 export const AgentType = {

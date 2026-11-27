@@ -1,14 +1,12 @@
+import { invokeTool } from '@shumai/core/src/agent/tool-test-utils'
 import { vi } from 'vitest'
 
-vi.mock('fs')
-
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { createGenerateImageTool } from './generate-image'
-import * as downloadAsset from './download-asset'
 import { mediaGenerationService } from '@shumai/core/src/media-generation/media-generation'
+import { s3Service } from '@shumai/core/src/s3/s3'
 import { EnabledMediaModel } from '@shumai/dtos'
-import * as fs from 'fs'
-import * as path from 'path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import * as downloadAsset from './download-asset'
+import { createGenerateImageTool } from './generate-image'
 
 describe('generate_image tool', () => {
   const enabledModels: EnabledMediaModel[] = [
@@ -44,13 +42,9 @@ describe('generate_image tool', () => {
     google: { apiKey: 'mock-google-key' },
   }
 
-  const piDir = path.join(process.cwd(), '.pi')
-
   beforeEach(() => {
     vi.restoreAllMocks()
-    vi.spyOn(fs, 'existsSync').mockReturnValue(true)
-    vi.spyOn(fs, 'mkdirSync').mockImplementation(() => undefined)
-    vi.spyOn(fs, 'writeFileSync').mockImplementation(() => {})
+    vi.spyOn(s3Service, 'putObject').mockResolvedValue(undefined)
   })
 
   afterEach(() => {
@@ -60,7 +54,6 @@ describe('generate_image tool', () => {
   it('creates tool with correct metadata and provider-prefixed model schema', () => {
     const tool = createGenerateImageTool(enabledModels, providerKeys, 'user-1')
     expect(tool.name).toBe('generate_image')
-    expect(tool.label).toBe('Generate Image')
     expect(tool.description).toContain('Generate an image')
     const modelDesc = (tool.parameters as { properties: { model: { description: string } } })
       .properties.model.description
@@ -68,7 +61,7 @@ describe('generate_image tool', () => {
     expect(modelDesc).toContain('azure:dall-e-3')
   })
 
-  it('generates an image successfully and writes to .pi directory', async () => {
+  it('generates an image successfully and saves to temporary storage with .pi/generated path', async () => {
     const tool = createGenerateImageTool(enabledModels, providerKeys, 'user-1')
 
     const mockBuffer = Buffer.from('fake-image-png-content')
@@ -76,9 +69,10 @@ describe('generate_image tool', () => {
       buffer: mockBuffer,
       mimeType: 'image/png',
     })
-    const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementation(() => {})
+    const putSpy = vi.spyOn(s3Service, 'putObject').mockResolvedValue(undefined)
 
-    const result = await tool.execute(
+    const result = await invokeTool(
+      tool,
       'call-1',
       {
         prompt: 'A futuristic city skyline at dusk',
@@ -104,14 +98,19 @@ describe('generate_image tool', () => {
       }),
     )
 
-    const expectedPath = path.join(piDir, 'test_city.png')
-    expect(writeSpy).toHaveBeenCalledWith(expectedPath, mockBuffer)
+    expect(putSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringMatching(/^temp\/generated\/.+\/test_city\.png$/),
+      mockBuffer,
+      mockBuffer.length,
+      'image/png',
+    )
 
     const textContent = result.content[0]
     expect(textContent.type).toBe('text')
     if (textContent.type === 'text') {
       expect(textContent.text).toContain('Successfully generated image')
-      expect(textContent.text).toContain('.pi/test_city.png')
+      expect(textContent.text).toMatch(/\.pi\/generated\/.+\/test_city\.png/)
     }
     expect(result.details).toMatchObject({
       fileName: 'test_city.png',
@@ -129,7 +128,8 @@ describe('generate_image tool', () => {
     })
 
     // Invoke azure:dall-e-3
-    await tool.execute(
+    await invokeTool(
+      tool,
       'call-azure',
       {
         prompt: 'Azure generation',
@@ -153,7 +153,8 @@ describe('generate_image tool', () => {
     )
 
     // Invoke openai:dall-e-3
-    await tool.execute(
+    await invokeTool(
+      tool,
       'call-openai',
       {
         prompt: 'OpenAI generation',
@@ -186,7 +187,8 @@ describe('generate_image tool', () => {
       mimeType: 'image/png',
     })
 
-    await tool.execute(
+    await invokeTool(
+      tool,
       'call-2',
       {
         prompt: 'A cute cat',
@@ -224,7 +226,8 @@ describe('generate_image tool', () => {
         mimeType: 'image/png',
       }))
 
-    await tool.execute(
+    await invokeTool(
+      tool,
       'call-3',
       {
         prompt: 'Transform into watercolor',
@@ -257,7 +260,8 @@ describe('generate_image tool', () => {
     const tool = createGenerateImageTool(enabledModels, {}, 'user-1') // No keys configured
 
     await expect(
-      tool.execute(
+      invokeTool(
+        tool,
         'call-4',
         {
           prompt: 'A sunset',
@@ -278,7 +282,8 @@ describe('generate_image tool', () => {
     const tool = createGenerateImageTool(enabledModels, providerKeys, 'user-1')
 
     await expect(
-      tool.execute(
+      invokeTool(
+        tool,
         'call-5',
         {
           prompt: 'A sunset',

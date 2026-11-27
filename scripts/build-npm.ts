@@ -2,6 +2,7 @@ import tailwindPlugin from 'bun-plugin-tailwind'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { srtBundlePlugin } from './srt-bundle'
 
 console.log('\n🚀 Starting NPM packaging build process for all applications...\n')
 
@@ -498,15 +499,6 @@ await buildMainPackage({
   external: shumaiExternal,
 })
 
-// 3. Build shumai-agent (Agent app & platform binaries)
-await buildPlatformPackages('shumai-agent', dummyRunnerPath)
-await buildMainPackage({
-  appName: 'shumai-agent',
-  description: 'AI worker agent for the shumai media workspace',
-  hasPrisma: true,
-  entrypoint: './apps/agent/src/index.ts',
-})
-
 // 4. Build shumai-transcode (Transcode app & platform binaries)
 await buildPlatformPackages('shumai-transcode', dummyRunnerPath)
 await buildMainPackage({
@@ -529,7 +521,10 @@ async function buildCliPackage() {
     target: 'node',
     outdir: binOutDir,
     minify: true,
+    banner:
+      '/*\n' + readFileSync(path.join(rootDir, 'apps/cli/THIRD-PARTY-NOTICES.txt'), 'utf8') + '*/',
     naming: 'shumai-cli.js',
+    plugins: [srtBundlePlugin()],
     external: [],
     define: {
       'process.env.NODE_ENV': JSON.stringify('production'),

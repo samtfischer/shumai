@@ -1170,7 +1170,6 @@ function FolderTreeFileItem({
   level,
   isActive,
   onSelectFile,
-  dragState,
   canEdit,
 }: FolderTreeFileItemProps) {
   const navigate = useNavigate()
@@ -1373,7 +1372,6 @@ function FolderTreeItem({
     fetchNextPage: fetchNextFilesPage,
     hasNextPage: hasNextFilesPage,
     isFetchingNextPage: isFetchingNextFilesPage,
-    isLoading: isFilesLoading,
   } = useInfiniteQuery<AssetInfoPaginatedList>({
     queryKey: [
       'folders',

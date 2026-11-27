@@ -3,6 +3,8 @@ import { Hono, type Context, type Next } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import fileRoute from './file'
 import { assetService } from '@shumai/core/src/asset/asset'
+import { prisma } from '@shumai/db'
+import { commentFrameService } from '@shumai/core/src/comment/comment-frame'
 import { projectService } from '@shumai/core/src/project/project'
 import { metadataService } from '@shumai/core/src/metadata/metadata'
 import { notificationService } from '@shumai/core/src/notification/notification'
@@ -81,6 +83,7 @@ describe('file api', () => {
     vi.spyOn(assetService, 'updateAssetName').mockImplementation(vi.fn())
     vi.spyOn(assetService, 'deleteAssets').mockImplementation(vi.fn())
     vi.spyOn(assetService, 'createComment').mockImplementation(vi.fn())
+    vi.spyOn(assetService, 'updateComment').mockImplementation(vi.fn())
     vi.spyOn(assetService, 'completeComment').mockImplementation(vi.fn())
     vi.spyOn(assetService, 'deleteComment').mockImplementation(vi.fn())
     vi.spyOn(assetService, 'addCommentReaction').mockImplementation(vi.fn())
@@ -90,7 +93,10 @@ describe('file api', () => {
       assetId: 'file1',
     } as unknown as Awaited<ReturnType<typeof assetService.getComment>>)
     vi.spyOn(assetService, 'listComments').mockImplementation(vi.fn())
+    vi.spyOn(assetService, 'listAllComments').mockImplementation(vi.fn())
+    vi.spyOn(assetService, 'getProjectNameForAsset').mockResolvedValue('Demo Project')
     vi.spyOn(assetService, 'exportComments').mockImplementation(vi.fn())
+    vi.spyOn(commentFrameService, 'extractFrame').mockImplementation(vi.fn())
     vi.spyOn(assetService, 'restoreAssets').mockImplementation(vi.fn())
     vi.spyOn(metadataService, 'updateAssetMetadata').mockImplementation(vi.fn())
     vi.spyOn(notificationService, 'create').mockImplementation(vi.fn())
@@ -287,6 +293,7 @@ describe('file api', () => {
       updatedAt: new Date().toISOString(),
       sessionId: null,
       isCompleted: false,
+      isInternal: false,
       completionLastChangedBy: null,
       reactionCounts: [],
     })
@@ -347,6 +354,7 @@ describe('file api', () => {
       updatedAt: new Date().toISOString(),
       sessionId: null,
       isCompleted: false,
+      isInternal: false,
       completionLastChangedBy: null,
       reactionCounts: [],
     })
@@ -404,6 +412,7 @@ describe('file api', () => {
           updatedAt: new Date().toISOString(),
           sessionId: null,
           isCompleted: false,
+          isInternal: false,
           completionLastChangedBy: null,
           reactionCounts: [],
         },
@@ -549,6 +558,7 @@ describe('file api', () => {
       updatedAt: new Date().toISOString(),
       sessionId: null,
       isCompleted: true,
+      isInternal: false,
       completionLastChangedBy: { id: 'user1', name: 'Test User' },
       reactionCounts: [],
     })
@@ -573,6 +583,110 @@ describe('file api', () => {
       { commentId: 'comment-id', reopen: false },
     )
     expect(assetService.getComment).toHaveBeenCalledWith('comment-id', 'user1')
+  })
+
+  it('POST /files/:fileId/comments forwards isInternal', async () => {
+    vi.mocked(assetService.createComment).mockResolvedValue({
+      id: 'comment-internal-id',
+      assetId: 'test-id',
+      message: 'internal note',
+      annotations: null,
+      second: null,
+      creator: { id: 'user1', name: 'Test User' },
+      replies: [],
+      attachments: [],
+      mentions: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      sessionId: null,
+      isCompleted: false,
+      isInternal: true,
+      completionLastChangedBy: null,
+      reactionCounts: [],
+    })
+
+    const app = new Hono().use('*', authMiddleware).route('/', fileRoute)
+    const res = await app.request('/files/test-id/comments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'internal note', attachmentIds: [], isInternal: true }),
+    })
+
+    expect(res.status).toBe(201)
+    const json = await res.json()
+    expect(json.isInternal).toBe(true)
+    expect(assetService.createComment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assetId: 'test-id',
+        userId: 'user1',
+        message: 'internal note',
+        isInternal: true,
+      }),
+      expect.anything(),
+    )
+  })
+
+  it('PATCH /comments/:commentId updates comment and logs comment_update audit entry', async () => {
+    vi.mocked(assetService.updateComment).mockResolvedValue({
+      id: 'comment-id',
+      assetId: 'file-id',
+      message: 'edited text',
+      annotations: null,
+      second: null,
+      creator: { id: 'user1', name: 'Test User' },
+      replies: [],
+      attachments: [],
+      mentions: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      sessionId: null,
+      isCompleted: false,
+      isInternal: true,
+      completionLastChangedBy: null,
+      reactionCounts: [],
+    })
+    vi.mocked(assetService.getAssetContext).mockResolvedValue({
+      teamId: 'test-team',
+      projectId: 'proj-1',
+    })
+
+    const app = new Hono().use('*', authMiddleware).route('/', fileRoute)
+    const res = await app.request('/comments/comment-id', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: 'edited text',
+        isInternal: true,
+        second: null,
+        attachmentIds: ['att-1'],
+      }),
+    })
+
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(json.message).toBe('edited text')
+    expect(json.isInternal).toBe(true)
+    expect(authzService.hasPermission).toHaveBeenCalledWith({
+      user: { id: 'user1', name: 'Test User' },
+      permission: Permission.Read,
+      type: ResourceType.Comment,
+      id: 'comment-id',
+    })
+    expect(assetService.updateComment).toHaveBeenCalledWith({
+      commentId: 'comment-id',
+      userId: 'user1',
+      message: 'edited text',
+      isInternal: true,
+      second: null,
+      attachmentIds: ['att-1'],
+    })
+    expect(auditLogService.logAction).toHaveBeenCalledWith({
+      action: 'comment_update',
+      teamId: 'test-team',
+      userId: 'user1',
+      projectId: 'proj-1',
+      itemId: 'comment-id',
+    })
   })
 
   it('POST /comments/:commentId/complete reopens with isCompleted false', async () => {
@@ -1093,6 +1207,175 @@ describe('file api', () => {
         { userId: 'user1', via: 'api' },
         { assetIds: [validUlid] },
       )
+    })
+  })
+
+  describe('GET /files/:fileId/comments/print and /frame routes', () => {
+    it('returns asset, top-down breadcrumbs, and all comments for printing', async () => {
+      vi.mocked(assetService.getAsset).mockResolvedValue({
+        id: 'file-1',
+        name: 'demo.mp4',
+        sizeByte: 100,
+        fileCount: 1,
+        type: 'file',
+        status: 'active',
+        proxyType: 'video',
+        ancestorFolders: [
+          { id: 'f2', name: 'Inner' },
+          { id: 'f1', name: 'Outer' },
+        ],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })
+      vi.mocked(assetService.getProjectNameForAsset).mockResolvedValue('My Project')
+      vi.mocked(assetService.listAllComments).mockResolvedValue([
+        {
+          id: 'c1',
+          assetId: 'file-1',
+          message: 'Looks great',
+          annotations: null,
+          second: 1.5,
+          creator: { id: 'u1', name: 'Alice' },
+          replies: [],
+          attachments: [],
+          mentions: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          sessionId: null,
+          isCompleted: false,
+          isInternal: false,
+          completionLastChangedBy: null,
+          reactionCounts: [],
+        },
+      ])
+
+      const app = new Hono().use('*', authMiddleware).route('/', fileRoute)
+      const res = await app.request('/files/file-1/comments/print')
+
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.breadcrumbs).toEqual(['My Project', 'Outer', 'Inner'])
+      expect(body.comments).toHaveLength(1)
+      expect(body.asset.id).toBe('file-1')
+      expect(authzService.hasPermission).toHaveBeenCalledWith({
+        user: { id: 'user1', name: 'Test User' },
+        permission: Permission.Read,
+        type: ResourceType.Asset,
+        id: 'file-1',
+      })
+    })
+
+    it('streams extracted frame image with cache headers', async () => {
+      const buf = Buffer.from('mock-webp-bytes')
+      vi.mocked(commentFrameService.extractFrame).mockResolvedValue({
+        buffer: buf,
+        mimeType: 'image/webp',
+      })
+
+      const app = new Hono().use('*', authMiddleware).route('/', fileRoute)
+      const res = await app.request('/files/file-1/comments/frame?second=2.5&width=400')
+
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('image/webp')
+      expect(res.headers.get('cache-control')).toBe('private, max-age=300')
+      const arr = new Uint8Array(await res.arrayBuffer())
+      expect(Buffer.from(arr).toString()).toBe('mock-webp-bytes')
+      expect(commentFrameService.extractFrame).toHaveBeenCalledWith({
+        assetId: 'file-1',
+        second: 2.5,
+        width: 400,
+        signal: expect.any(AbortSignal),
+      })
+    })
+
+    it('rejects invalid second query parameter with 400', async () => {
+      const app = new Hono().use('*', authMiddleware).route('/', fileRoute)
+      const res = await app.request('/files/file-1/comments/frame?second=-5')
+      expect(res.status).toBe(400)
+      expect(commentFrameService.extractFrame).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('GET /files/:fileId/activities', () => {
+    it('merges audit logs, share activities, and deduplicated recent views', async () => {
+      const now = new Date('2026-11-27T12:00:00.000Z')
+      const earlier = new Date('2026-11-27T11:30:00.000Z')
+
+      vi.spyOn(prisma.asset, 'findUnique').mockResolvedValue({
+        id: 'file-1',
+        parentId: null,
+        type: 'file',
+        projectId: 'proj-1',
+      } as unknown as Awaited<ReturnType<typeof prisma.asset.findUnique>>)
+
+      vi.spyOn(prisma.asset, 'findMany').mockResolvedValue([])
+      vi.spyOn(prisma.assetComment, 'findMany').mockResolvedValue([])
+      vi.spyOn(prisma.shareLink, 'findMany').mockResolvedValue([])
+
+      vi.spyOn(prisma.auditLog, 'findMany').mockResolvedValue([
+        {
+          id: 'log-1',
+          action: 'file_view',
+          createdAt: now,
+          userId: 'user-1',
+          user: { id: 'user-1', name: 'Sam', image: null, email: 'sam@example.com' },
+          agentId: null,
+          agent: null,
+          via: null,
+          itemId: 'file-1',
+        },
+      ] as unknown as Awaited<ReturnType<typeof prisma.auditLog.findMany>>)
+
+      vi.spyOn(prisma.shareActivity, 'findMany').mockResolvedValue([
+        {
+          id: 'sa-1',
+          shareLinkId: 'share-1',
+          kind: 'asset_downloaded',
+          userId: 'guest-1',
+          assetId: 'file-1',
+          createdAt: earlier,
+          shareLink: { id: 'share-1', name: 'Client Review', projectId: 'proj-1' },
+        },
+      ] as unknown as Awaited<ReturnType<typeof prisma.shareActivity.findMany>>)
+
+      vi.spyOn(prisma.user, 'findMany').mockResolvedValue([
+        { id: 'guest-1', name: 'Client Guest', image: null, email: 'guest@example.com' },
+      ] as unknown as Awaited<ReturnType<typeof prisma.user.findMany>>)
+
+      vi.spyOn(prisma.recentFileItem, 'findMany').mockResolvedValue([
+        {
+          id: 'rv-dup',
+          userId: 'user-1',
+          viewedAt: now,
+          user: { id: 'user-1', name: 'Sam', image: null, email: 'sam@example.com' },
+        },
+      ] as unknown as Awaited<ReturnType<typeof prisma.recentFileItem.findMany>>)
+
+      const app = new Hono().use('*', authMiddleware).route('/', fileRoute)
+      const res = await app.request('/files/file-1/activities')
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        activities: Array<{
+          id: string
+          action: string
+          details: string | null
+          user: { name: string } | null
+          shareLink: { id: string; name: string; projectId?: string } | null
+        }>
+      }
+      expect(body.activities).toHaveLength(2)
+      expect(body.activities[0]).toMatchObject({
+        id: 'log-1',
+        action: 'file_view',
+        shareLink: null,
+      })
+      expect(body.activities[1]).toMatchObject({
+        id: 'share-sa-1',
+        action: 'file_download',
+        details: 'share',
+        user: { name: 'Client Guest' },
+        shareLink: { id: 'share-1', name: 'Client Review', projectId: 'proj-1' },
+      })
     })
   })
 })

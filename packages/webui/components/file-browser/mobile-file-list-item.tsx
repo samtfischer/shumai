@@ -15,7 +15,7 @@ import { EditableText } from '@/ui/components/ui/editable-text'
 import { Badge } from '@/ui/components/ui/badge'
 import { cn } from '@/ui/lib/utils'
 import { formatSize } from '@/ui/lib/format'
-import { formatTimeAgo, getTrashDaysLeft } from '@/ui/lib/time'
+import { formatTimeAgo } from '@/ui/lib/time'
 import { formatTime } from '@/ui/components/viewers/video/utils'
 import { handleCardClick } from '@/ui/lib/selection-utils'
 import { selectFileNameWithoutExtension } from '@/ui/lib/rename-utils'
@@ -24,8 +24,6 @@ import { CopyDropdownMenuSub } from './copy-submenu'
 import type { CopyKind } from './copy-options'
 import {
   AlertCircle,
-  Archive,
-  Clock,
   Download,
   Edit,
   File,
@@ -76,7 +74,6 @@ export function MobileFileListItem({
   isRecents = false,
   selectedCount = 0,
   canEdit = true,
-  archiveStorageEnabled = false,
   isShareView = false,
   isPublic = false,
   allowDownload = true,

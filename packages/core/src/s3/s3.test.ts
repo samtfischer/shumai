@@ -12,10 +12,13 @@ import {
 } from '@aws-sdk/client-s3'
 import {
   buildContentDisposition,
+  getPresignedUrlExpirySeconds,
   LocalStorageService,
   S3StorageService,
   signLocalGetUrl,
+  signLocalUrl,
   verifyLocalGetUrlSignature,
+  verifyLocalUrlSignature,
 } from './s3'
 
 const s3ClientConstructorSpy = vi.fn()
@@ -82,7 +85,7 @@ describe('S3Service implementations', () => {
       expect(getSignedUrlSpy).toHaveBeenCalledWith(
         expect.anything(),
         expect.any(GetObjectCommand),
-        expect.objectContaining({ expiresIn: 18000 }),
+        expect.objectContaining({ expiresIn: 43200 }),
       )
     })
 
@@ -99,6 +102,67 @@ describe('S3Service implementations', () => {
       expect(url1).toBe('http://presigned-url-1')
       expect(url2).toBe('http://presigned-url-1')
       expect(getSignedUrlSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it('should refresh cached default GET presign URLs after half their lifetime', async () => {
+      let wallNow = 1_700_000_000_000
+      let perfNow = 1_000
+      const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => wallNow)
+      const perfNowSpy = vi.spyOn(performance, 'now').mockImplementation(() => perfNow)
+
+      try {
+        const s3 = new S3StorageService('http://localhost:9000', 'key', 'secret', 'test-bucket')
+        getSignedUrlSpy.mockClear()
+        getSignedUrlSpy.mockResolvedValueOnce('http://presigned-url-1')
+        getSignedUrlSpy.mockResolvedValueOnce('http://presigned-url-2')
+
+        const url1 = await s3.presign('bucket', 'key', 'GET')
+        expect(url1).toBe('http://presigned-url-1')
+
+        // Default GET lifetime is 12h; before 6h the cached URL should still be reused
+        const almostHalfMs = 6 * 3600 * 1000 - 1_000
+        wallNow += almostHalfMs
+        perfNow += almostHalfMs
+        expect(await s3.presign('bucket', 'key', 'GET')).toBe('http://presigned-url-1')
+        expect(getSignedUrlSpy).toHaveBeenCalledTimes(1)
+
+        // Past 6h (half of the 12h lifetime), the cache must expire so callers never get nearly expired URLs
+        wallNow += 2_000
+        perfNow += 2_000
+        expect(await s3.presign('bucket', 'key', 'GET')).toBe('http://presigned-url-2')
+        expect(getSignedUrlSpy).toHaveBeenCalledTimes(2)
+      } finally {
+        dateNowSpy.mockRestore()
+        perfNowSpy.mockRestore()
+      }
+    })
+
+    it('should invalidate cached GET presign URLs after system sleep when wall clock advances but monotonic clock pauses', async () => {
+      let wallNow = 1_700_000_000_000
+      let perfNow = 1_000
+      const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => wallNow)
+      const perfNowSpy = vi.spyOn(performance, 'now').mockImplementation(() => perfNow)
+
+      try {
+        const s3 = new S3StorageService('http://localhost:9000', 'key', 'secret', 'test-bucket')
+        getSignedUrlSpy.mockClear()
+        getSignedUrlSpy.mockResolvedValueOnce('http://presigned-url-1')
+        getSignedUrlSpy.mockResolvedValueOnce('http://presigned-url-2')
+
+        const url1 = await s3.presign('bucket', 'sleep-key', 'GET')
+        expect(url1).toBe('http://presigned-url-1')
+
+        // Simulate 15 hours of host sleep: wall clock jumps 15h while performance.now() barely moves
+        wallNow += 15 * 3600 * 1000
+        perfNow += 1_000
+
+        const url2 = await s3.presign('bucket', 'sleep-key', 'GET')
+        expect(url2).toBe('http://presigned-url-2')
+        expect(getSignedUrlSpy).toHaveBeenCalledTimes(2)
+      } finally {
+        dateNowSpy.mockRestore()
+        perfNowSpy.mockRestore()
+      }
     })
 
     it('signs with an explicit lifetime and caches it separately from the default', async () => {
@@ -238,6 +302,43 @@ describe('S3Service implementations', () => {
       )
 
       delete process.env.PRESIGNED_URL_EXPIRES_IN
+    })
+
+    it('should support float values for PRESIGNED_URL_EXPIRES_IN and PRESIGNED_UPLOAD_URL_EXPIRES_IN', async () => {
+      process.env.PRESIGNED_URL_EXPIRES_IN = '0.1'
+      process.env.PRESIGNED_UPLOAD_URL_EXPIRES_IN = '1.5'
+      const s3 = new S3StorageService('http://localhost:9000', 'key', 'secret', 'test-bucket')
+
+      getSignedUrlSpy.mockClear()
+      await s3.presign('bucket', 'key', 'GET')
+      expect(getSignedUrlSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.any(GetObjectCommand),
+        expect.objectContaining({ expiresIn: 360 }),
+      )
+
+      getSignedUrlSpy.mockClear()
+      await s3.presign('bucket', 'key', 'PUT')
+      expect(getSignedUrlSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.any(PutObjectCommand),
+        expect.objectContaining({ expiresIn: 5400 }),
+      )
+
+      getSignedUrlSpy.mockClear()
+      await s3.presignMultipart('bucket', 'key', {
+        method: 'PUT',
+        key: 'key',
+        fileId: 'file-1',
+      })
+      expect(getSignedUrlSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.any(PutObjectCommand),
+        expect.objectContaining({ expiresIn: 5400 }),
+      )
+
+      delete process.env.PRESIGNED_URL_EXPIRES_IN
+      delete process.env.PRESIGNED_UPLOAD_URL_EXPIRES_IN
     })
 
     it('should not set contentDisposition for normal GET presign', async () => {
@@ -651,6 +752,30 @@ describe('S3Service implementations', () => {
       expect(size).toBe(11)
     })
 
+    it('rejects keys with parent directory segments', async () => {
+      await localS3.putObject('test-bucket', 'files/a/master.mov', 'original', 8)
+
+      await expect(
+        localS3.putObject('test-bucket', 'attachments/x/../../files/a/master.mov', 'evil', 4),
+      ).rejects.toThrow(/path traversal/)
+      await expect(
+        localS3.getObjectSize('test-bucket', 'attachments/x/..\\..\\files/a/master.mov'),
+      ).rejects.toThrow(/path traversal/)
+      expect(await localS3.getObjectSize('test-bucket', 'files/a/master.mov')).toBe(8)
+    })
+
+    it('removes empty embedding chunk directories after deleting the last chunk', async () => {
+      const key = 'files/asset-1/tmp-embedding-chunks/chunk.mp4'
+      await localS3.putObject('test-bucket', key, 'chunk', 5)
+
+      expect(await localS3.deleteObject('test-bucket', key)).toBe(1)
+
+      expect(fs.existsSync(path.join(TEST_BASE_PATH, 'test-bucket', 'files', 'asset-1'))).toBe(
+        false,
+      )
+      expect(fs.existsSync(path.join(TEST_BASE_PATH, 'test-bucket', 'files'))).toBe(true)
+    })
+
     it('should write Node.js Readable stream in putObject without corrupting to [object Object]', async () => {
       const { Readable } = await import('stream')
       const stream = Readable.from(['hello ', 'node ', 'stream'])
@@ -705,6 +830,50 @@ describe('S3Service implementations', () => {
       expect(keysAll.length).toBe(3)
     })
 
+    it('lists a nested prefix without scanning unrelated directories', async () => {
+      await localS3.putObject('test-bucket', 'temp/generated/one.jpg', 'one', 3)
+      await localS3.putObject('test-bucket', 'files/unrelated.txt', 'abc', 3)
+      const readDirectory = vi.spyOn(fs.promises, 'readdir')
+      try {
+        await expect(localS3.listObjects('test-bucket', 'temp/generated/')).resolves.toEqual([
+          'temp/generated/one.jpg',
+        ])
+        expect(readDirectory.mock.calls.map(([directory]) => directory)).toEqual([
+          path.join(TEST_BASE_PATH, 'test-bucket', 'temp', 'generated'),
+        ])
+        readDirectory.mockClear()
+        await expect(localS3.listObjects('test-bucket', 'temp/missing/')).resolves.toEqual([])
+        expect(readDirectory.mock.calls.map(([directory]) => directory)).not.toContain(
+          path.join(TEST_BASE_PATH, 'test-bucket'),
+        )
+        await expect(localS3.listObjects('test-bucket', 'temp/generated/on')).resolves.toEqual([
+          'temp/generated/one.jpg',
+        ])
+      } finally {
+        readDirectory.mockRestore()
+      }
+    })
+
+    it('continues listing when a file disappears during a local prefix scan', async () => {
+      const removedKey = 'temp/generated/removed.jpg'
+      const remainingKey = 'temp/generated/remaining.jpg'
+      await localS3.putObject('test-bucket', removedKey, 'old', 3)
+      await localS3.putObject('test-bucket', remainingKey, 'new', 3)
+      const stat = fs.promises.stat
+      const removedPath = path.join(TEST_BASE_PATH, 'test-bucket', removedKey)
+      const statSpy = vi.spyOn(fs.promises, 'stat').mockImplementation(async (target, options) => {
+        if (target === removedPath) await fs.promises.unlink(removedPath)
+        return stat(target, options)
+      })
+      try {
+        await expect(localS3.listObjects('test-bucket', 'temp/generated/')).resolves.toEqual([
+          remainingKey,
+        ])
+      } finally {
+        statSpy.mockRestore()
+      }
+    })
+
     it('should handle headObject correctly', async () => {
       await localS3.putObject('test-bucket', 'test.txt', 'hello world', 11)
       const head = await localS3.headObject('test-bucket', 'test.txt')
@@ -751,6 +920,46 @@ describe('S3Service implementations', () => {
       expect(urlOther).not.toBe(url1)
     })
 
+    it('should not return expired local GET presigned URLs after system sleep when wall clock advances but monotonic clock pauses', async () => {
+      let wallNow = 1_700_000_000_000
+      let perfNow = 1_000
+      const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => wallNow)
+      const perfNowSpy = vi.spyOn(performance, 'now').mockImplementation(() => perfNow)
+
+      try {
+        const url1 = await localS3.presign('my-bucket', 'dir/sleep.png', 'GET')
+        const parsed1 = new URL(url1)
+        expect(
+          verifyLocalGetUrlSignature(
+            'my-bucket',
+            'dir/sleep.png',
+            parsed1.searchParams.get('Signature'),
+            parsed1.searchParams.get('Expires'),
+          ),
+        ).toBe(true)
+
+        // Simulate 15 hours of host sleep: wall clock advances past the 12h expiry while performance.now() pauses
+        wallNow += 15 * 3600 * 1000
+        perfNow += 1_000
+
+        const url2 = await localS3.presign('my-bucket', 'dir/sleep.png', 'GET')
+        expect(url2).not.toBe(url1)
+
+        const parsed2 = new URL(url2)
+        expect(
+          verifyLocalGetUrlSignature(
+            'my-bucket',
+            'dir/sleep.png',
+            parsed2.searchParams.get('Signature'),
+            parsed2.searchParams.get('Expires'),
+          ),
+        ).toBe(true)
+      } finally {
+        dateNowSpy.mockRestore()
+        perfNowSpy.mockRestore()
+      }
+    })
+
     it('should not cache download URLs', async () => {
       const url1 = await localS3.presign('my-bucket', 'dir/file.txt', 'GET', true)
       const url2 = await localS3.presign('my-bucket', 'dir/file.txt', 'GET', true)
@@ -761,6 +970,102 @@ describe('S3Service implementations', () => {
 
     it('should throw an error for unsupported presign methods', async () => {
       await expect(localS3.presign('b', 'k', 'POST')).rejects.toThrow()
+    })
+
+    it('should default local GET and PUT presign expiry to 12 hours', async () => {
+      const fixedNow = 1_700_000_000_000
+      const dateNowSpy = vi.spyOn(Date, 'now').mockReturnValue(fixedNow)
+      try {
+        const expectedExpires = String(Math.floor(fixedNow / 1000) + 12 * 3600)
+
+        const getUrl = new URL(await localS3.presign('my-bucket', 'dir/default.txt', 'GET'))
+        expect(getUrl.searchParams.get('Expires')).toBe(expectedExpires)
+
+        const putUrl = new URL(await localS3.presign('my-bucket', 'dir/default.txt', 'PUT'))
+        expect(putUrl.pathname).toBe('/api/upload/local')
+        expect(putUrl.searchParams.get('Expires')).toBe(expectedExpires)
+        expect(
+          verifyLocalUrlSignature(
+            'my-bucket',
+            'dir/default.txt',
+            putUrl.searchParams.get('Signature'),
+            putUrl.searchParams.get('Expires'),
+          ),
+        ).toBe(true)
+      } finally {
+        dateNowSpy.mockRestore()
+      }
+    })
+
+    it('should respect PRESIGNED_URL_EXPIRES_IN (including floats) for local GET and PUT fallback', async () => {
+      const fixedNow = 1_700_000_000_000
+      const dateNowSpy = vi.spyOn(Date, 'now').mockReturnValue(fixedNow)
+      process.env.PRESIGNED_URL_EXPIRES_IN = '0.1'
+      try {
+        const expectedExpires = String(Math.floor(fixedNow / 1000) + 360)
+
+        const getUrl = new URL(await localS3.presign('my-bucket', 'dir/float.txt', 'GET'))
+        expect(getUrl.searchParams.get('Expires')).toBe(expectedExpires)
+
+        const putUrl = new URL(await localS3.presign('my-bucket', 'dir/float.txt', 'PUT'))
+        expect(putUrl.searchParams.get('Expires')).toBe(expectedExpires)
+      } finally {
+        dateNowSpy.mockRestore()
+        delete process.env.PRESIGNED_URL_EXPIRES_IN
+      }
+    })
+
+    it('should respect PRESIGNED_UPLOAD_URL_EXPIRES_IN (including floats) for local PUT and presignMultipart', async () => {
+      const fixedNow = 1_700_000_000_000
+      const dateNowSpy = vi.spyOn(Date, 'now').mockReturnValue(fixedNow)
+      process.env.PRESIGNED_URL_EXPIRES_IN = '2'
+      process.env.PRESIGNED_UPLOAD_URL_EXPIRES_IN = '1.5'
+      try {
+        const expectedGetExpires = String(Math.floor(fixedNow / 1000) + 2 * 3600)
+        const expectedPutExpires = String(Math.floor(fixedNow / 1000) + 5400)
+
+        const getUrl = new URL(await localS3.presign('my-bucket', 'dir/upload-env.txt', 'GET'))
+        expect(getUrl.searchParams.get('Expires')).toBe(expectedGetExpires)
+
+        const putUrl = new URL(await localS3.presign('my-bucket', 'dir/upload-env.txt', 'PUT'))
+        expect(putUrl.searchParams.get('Expires')).toBe(expectedPutExpires)
+
+        const { url: multipartUrlStr } = await localS3.presignMultipart(
+          'my-bucket',
+          'dir/upload-env.txt',
+          {
+            method: 'PUT',
+            key: 'dir/upload-env.txt',
+            fileId: 'file-1',
+          },
+        )
+        const multipartUrl = new URL(multipartUrlStr)
+        expect(multipartUrl.searchParams.get('Expires')).toBe(expectedPutExpires)
+      } finally {
+        dateNowSpy.mockRestore()
+        delete process.env.PRESIGNED_URL_EXPIRES_IN
+        delete process.env.PRESIGNED_UPLOAD_URL_EXPIRES_IN
+      }
+    })
+
+    it('should respect explicit expiresInSeconds override for local GET and PUT', async () => {
+      const fixedNow = 1_700_000_000_000
+      const dateNowSpy = vi.spyOn(Date, 'now').mockReturnValue(fixedNow)
+      try {
+        const expectedExpires = String(Math.floor(fixedNow / 1000) + 600)
+
+        const getUrl = new URL(
+          await localS3.presign('my-bucket', 'dir/custom.txt', 'GET', false, undefined, false, 600),
+        )
+        expect(getUrl.searchParams.get('Expires')).toBe(expectedExpires)
+
+        const putUrl = new URL(
+          await localS3.presign('my-bucket', 'dir/custom.txt', 'PUT', false, undefined, false, 600),
+        )
+        expect(putUrl.searchParams.get('Expires')).toBe(expectedExpires)
+      } finally {
+        dateNowSpy.mockRestore()
+      }
     })
 
     it('should resolveInput to local file path if file exists on disk', async () => {
@@ -919,6 +1224,109 @@ describe('S3Service implementations', () => {
       ).toBe(false)
       expect(
         verifyLocalGetUrlSignature('my-bucket', 'files/123/file.mp4', 'badsig', 'not-a-number'),
+      ).toBe(false)
+    })
+  })
+
+  describe('getPresignedUrlExpirySeconds', () => {
+    it('supports float hours and falls back to 12 hours for invalid values', () => {
+      expect(getPresignedUrlExpirySeconds('GET')).toBe(12 * 3600)
+      expect(getPresignedUrlExpirySeconds('PUT')).toBe(12 * 3600)
+
+      process.env.PRESIGNED_URL_EXPIRES_IN = '0.1'
+      expect(getPresignedUrlExpirySeconds('GET')).toBe(360)
+      expect(getPresignedUrlExpirySeconds('PUT')).toBe(360)
+
+      process.env.PRESIGNED_URL_EXPIRES_IN = '0.0001'
+      expect(getPresignedUrlExpirySeconds('GET')).toBe(1)
+
+      for (const invalid of ['0', '-1', 'abc', 'Infinity', 'NaN', '   ']) {
+        process.env.PRESIGNED_URL_EXPIRES_IN = invalid
+        expect(getPresignedUrlExpirySeconds('GET')).toBe(12 * 3600)
+        expect(getPresignedUrlExpirySeconds('PUT')).toBe(12 * 3600)
+      }
+
+      expect(getPresignedUrlExpirySeconds('GET', 120)).toBe(120)
+      expect(getPresignedUrlExpirySeconds('PUT', -10)).toBe(-10)
+    })
+  })
+
+  describe('signLocalUrl and verifyLocalUrlSignature', () => {
+    it('signs and verifies valid local PUT url', () => {
+      const signed = signLocalUrl('my-bucket', 'files/123/file.mp4')
+      const parsed = new URL(`http://localhost:3000${signed}`)
+      const signature = parsed.searchParams.get('Signature')
+      const expires = parsed.searchParams.get('Expires')
+
+      expect(signature).toBeTruthy()
+      expect(Number(expires)).toBeGreaterThan(Math.floor(Date.now() / 1000))
+      expect(verifyLocalUrlSignature('my-bucket', 'files/123/file.mp4', signature, expires)).toBe(
+        true,
+      )
+    })
+
+    it('rejects expired local PUT url signature', () => {
+      const signed = signLocalUrl('my-bucket', 'files/123/file.mp4', -10)
+      const parsed = new URL(`http://localhost:3000${signed}`)
+      expect(
+        verifyLocalUrlSignature(
+          'my-bucket',
+          'files/123/file.mp4',
+          parsed.searchParams.get('Signature'),
+          parsed.searchParams.get('Expires'),
+        ),
+      ).toBe(false)
+    })
+
+    it('rejects tampered bucket, key, or malformed params', () => {
+      const signed = signLocalUrl('my-bucket', 'files/123/file.mp4')
+      const parsed = new URL(`http://localhost:3000${signed}`)
+      const signature = parsed.searchParams.get('Signature')
+      const expires = parsed.searchParams.get('Expires')
+
+      expect(
+        verifyLocalUrlSignature('other-bucket', 'files/123/file.mp4', signature, expires),
+      ).toBe(false)
+      expect(verifyLocalUrlSignature('my-bucket', 'files/999/other.mp4', signature, expires)).toBe(
+        false,
+      )
+      expect(
+        verifyLocalUrlSignature(
+          'my-bucket',
+          'files/123/file.mp4',
+          signature,
+          String(Number(expires) + 60),
+        ),
+      ).toBe(false)
+      expect(verifyLocalUrlSignature('my-bucket', 'files/123/file.mp4', undefined, expires)).toBe(
+        false,
+      )
+      expect(verifyLocalUrlSignature('my-bucket', 'files/123/file.mp4', signature, undefined)).toBe(
+        false,
+      )
+      expect(
+        verifyLocalUrlSignature('my-bucket', 'files/123/file.mp4', signature, `${expires}abc`),
+      ).toBe(false)
+    })
+
+    it('rejects reusing a GET signature for PUT and vice versa', () => {
+      const { signature: getSig, expires: getExp } = signLocalGetUrl(
+        'my-bucket',
+        'files/123/file.mp4',
+      )
+      expect(
+        verifyLocalUrlSignature('my-bucket', 'files/123/file.mp4', getSig, String(getExp)),
+      ).toBe(false)
+
+      const signedPut = signLocalUrl('my-bucket', 'files/123/file.mp4')
+      const parsedPut = new URL(`http://localhost:3000${signedPut}`)
+      expect(
+        verifyLocalGetUrlSignature(
+          'my-bucket',
+          'files/123/file.mp4',
+          parsedPut.searchParams.get('Signature'),
+          parsedPut.searchParams.get('Expires'),
+        ),
       ).toBe(false)
     })
   })

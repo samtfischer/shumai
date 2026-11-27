@@ -1,10 +1,10 @@
-import { type AgentTool } from '@earendil-works/pi-agent-core'
-import { EnabledMediaModel } from '@shumai/dtos'
+import { type ToolRegistration as AgentTool } from '@earendil-works/pi-durable'
+import { storageBucket } from '@shumai/core/src/asset-read'
 import { mediaGenerationService } from '@shumai/core/src/media-generation/media-generation'
+import { s3Service } from '@shumai/core/src/s3/s3'
 import { sanitizeFilename } from '@shumai/core/src/utils/filename'
+import { EnabledMediaModel } from '@shumai/dtos'
 import { Type, type Static, type TSchema } from 'typebox'
-import * as fs from 'fs'
-import * as path from 'path'
 import { ulid } from 'ulid'
 import { resolveS3MediaBuffer } from './download-asset'
 
@@ -83,11 +83,11 @@ export function createGenerateImageTool(
 
   return {
     name: 'generate_image',
-    label: 'Generate Image',
+
     description:
       'Generate an image using a configured image model. Supports text-to-image, reference images (image-to-image using S3 keys from read_asset), and inpainting (using a mask image S3 key from read_asset). The generated file is saved in the local .pi/ directory.',
     parameters: generateImageSchema,
-    execute: async (_toolCallId, params) => {
+    execute: async (params) => {
       const p = params as GenerateImageParams
 
       const defaultModel = `${enabledModels[0].provider}:${enabledModels[0].modelId}`
@@ -138,30 +138,26 @@ export function createGenerateImageTool(
         seed: p.seed !== null && p.seed !== undefined ? p.seed : undefined,
       })
 
-      const piDir = path.join(process.cwd(), '.pi')
-      if (!fs.existsSync(piDir)) {
-        fs.mkdirSync(piDir, { recursive: true })
-      }
-
       const safeMime = mimeType || 'image/png'
       let ext = '.png'
       if (safeMime.includes('jpeg') || safeMime.includes('jpg')) ext = '.jpg'
       else if (safeMime.includes('webp')) ext = '.webp'
 
+      const genId = ulid()
       let filename: string
       if (p.outputFileName) {
         const safe = sanitizeFilename(p.outputFileName)
         filename = safe.includes('.') ? safe : `${safe}${ext}`
       } else {
-        filename = `generated_image_${ulid()}${ext}`
+        filename = `generated_image_${genId}${ext}`
       }
 
-      const targetPath = path.join(piDir, filename)
-      const relativePath = path.join('.pi', filename)
-      fs.writeFileSync(targetPath, buffer)
+      const storageKey = `temp/generated/${genId}/${filename}`
+      const relativePath = `.pi/generated/${genId}/${filename}`
+      await s3Service.putObject(storageBucket(), storageKey, buffer, buffer.length, safeMime)
 
       return {
-        content: [
+        output: [
           {
             type: 'text',
             text: `Successfully generated image using model "${modelConfig.modelId}" (${modelConfig.provider}). Saved to "${relativePath}". Size: ${(buffer.length / 1024).toFixed(1)} KB.`,
@@ -170,7 +166,7 @@ export function createGenerateImageTool(
         details: {
           fileName: filename,
           filePath: relativePath,
-          absolutePath: targetPath,
+          storageKey,
           size: buffer.length,
           mimeType,
           provider: modelConfig.provider,

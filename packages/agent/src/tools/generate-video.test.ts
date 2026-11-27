@@ -1,14 +1,12 @@
+import { invokeTool } from '@shumai/core/src/agent/tool-test-utils'
 import { vi } from 'vitest'
 
-vi.mock('fs')
-
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { createGenerateVideoTool } from './generate-video'
-import * as downloadAsset from './download-asset'
 import { mediaGenerationService } from '@shumai/core/src/media-generation/media-generation'
+import { s3Service } from '@shumai/core/src/s3/s3'
 import { EnabledMediaModel } from '@shumai/dtos'
-import * as fs from 'fs'
-import * as path from 'path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import * as downloadAsset from './download-asset'
+import { createGenerateVideoTool } from './generate-video'
 
 describe('generate_video tool', () => {
   const enabledModels: EnabledMediaModel[] = [
@@ -44,13 +42,9 @@ describe('generate_video tool', () => {
     google: { apiKey: 'mock-google-key' },
   }
 
-  const piDir = path.join(process.cwd(), '.pi')
-
   beforeEach(() => {
     vi.restoreAllMocks()
-    vi.spyOn(fs, 'existsSync').mockReturnValue(true)
-    vi.spyOn(fs, 'mkdirSync').mockImplementation(() => undefined)
-    vi.spyOn(fs, 'writeFileSync').mockImplementation(() => {})
+    vi.spyOn(s3Service, 'putObject').mockResolvedValue(undefined)
   })
 
   afterEach(() => {
@@ -60,7 +54,6 @@ describe('generate_video tool', () => {
   it('creates tool with correct metadata and provider-prefixed model schema', () => {
     const tool = createGenerateVideoTool(enabledModels, providerKeys, 'user-1')
     expect(tool.name).toBe('generate_video')
-    expect(tool.label).toBe('Generate Video')
     expect(tool.description).toContain('Generate a video')
     const modelDesc = (tool.parameters as { properties: { model: { description: string } } })
       .properties.model.description
@@ -76,9 +69,10 @@ describe('generate_video tool', () => {
       buffer: mockBuffer,
       mimeType: 'video/mp4',
     })
-    const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementation(() => {})
+    const putSpy = vi.spyOn(s3Service, 'putObject').mockResolvedValue(undefined)
 
-    const result = await tool.execute(
+    const result = await invokeTool(
+      tool,
       'call-vid-1',
       {
         mode: 'text_to_video',
@@ -114,14 +108,19 @@ describe('generate_video tool', () => {
       }),
     )
 
-    const expectedPath = path.join(piDir, 'test_nature.mp4')
-    expect(writeSpy).toHaveBeenCalledWith(expectedPath, mockBuffer)
+    expect(putSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringMatching(/^temp\/generated\/.+\/test_nature\.mp4$/),
+      mockBuffer,
+      mockBuffer.length,
+      'video/mp4',
+    )
 
     const textContent = result.content[0]
     expect(textContent.type).toBe('text')
     if (textContent.type === 'text') {
       expect(textContent.text).toContain('Successfully generated video')
-      expect(textContent.text).toContain('.pi/test_nature.mp4')
+      expect(textContent.text).toMatch(/\.pi\/generated\/.+\/test_nature\.mp4/)
     }
     expect(result.details).toMatchObject({
       fileName: 'test_nature.mp4',
@@ -140,7 +139,8 @@ describe('generate_video tool', () => {
     })
 
     // Select fal:kling-v1-standard
-    await tool.execute(
+    await invokeTool(
+      tool,
       'call-fal',
       {
         mode: 'text_to_video',
@@ -169,7 +169,8 @@ describe('generate_video tool', () => {
     )
 
     // Select klingai:kling-v1-standard
-    await tool.execute(
+    await invokeTool(
+      tool,
       'call-klingai',
       {
         mode: 'text_to_video',
@@ -211,7 +212,8 @@ describe('generate_video tool', () => {
       mimeType: 'image/png',
     })
 
-    await tool.execute(
+    await invokeTool(
+      tool,
       'call-vid-2',
       {
         mode: 'image_to_video',
@@ -257,7 +259,8 @@ describe('generate_video tool', () => {
       mimeType: 'image/png',
     }))
 
-    await tool.execute(
+    await invokeTool(
+      tool,
       'call-vid-3',
       {
         mode: 'first_last_frame',
@@ -304,7 +307,8 @@ describe('generate_video tool', () => {
       mimeType: 'image/png',
     }))
 
-    await tool.execute(
+    await invokeTool(
+      tool,
       'call-vid-4',
       {
         mode: 'reference_to_video',
@@ -343,7 +347,8 @@ describe('generate_video tool', () => {
     const tool = createGenerateVideoTool(enabledModels, {}, 'user-1')
 
     await expect(
-      tool.execute(
+      invokeTool(
+        tool,
         'call-vid-5',
         {
           mode: 'text_to_video',

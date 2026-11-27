@@ -403,12 +403,13 @@ export const ModelName = {
   Verification: 'Verification',
   AuthToken: 'AuthToken',
   Team: 'Team',
-  Sandbox: 'Sandbox',
+  Runner: 'Runner',
   Skill: 'Skill',
   TeamMember: 'TeamMember',
   Project: 'Project',
   ProjectMember: 'ProjectMember',
   ShareLink: 'ShareLink',
+  ShareActivity: 'ShareActivity',
   WatermarkConfig: 'WatermarkConfig',
   WatermarkTemplate: 'WatermarkTemplate',
   WatermarkFile: 'WatermarkFile',
@@ -432,6 +433,7 @@ export const ModelName = {
   AgentMcpServer: 'AgentMcpServer',
   McpServerCredential: 'McpServerCredential',
   AgentSession: 'AgentSession',
+  AgentSessionCommit: 'AgentSessionCommit',
   AgentSessionEntry: 'AgentSessionEntry',
   UserMetadata: 'UserMetadata',
   Model: 'Model',
@@ -472,7 +474,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "user" | "session" | "account" | "verification" | "authToken" | "team" | "sandbox" | "skill" | "teamMember" | "project" | "projectMember" | "shareLink" | "watermarkConfig" | "watermarkTemplate" | "watermarkFile" | "asset" | "storageKey" | "assetMetadataValue" | "assetAgentMd" | "assetComment" | "assetCommentAttachment" | "assetCommentReaction" | "assetEmbedding" | "invite" | "metadataField" | "notification" | "systemSettings" | "task" | "workflowTask" | "agent" | "agentSkill" | "mcpServer" | "agentMcpServer" | "mcpServerCredential" | "agentSession" | "agentSessionEntry" | "userMetadata" | "model" | "provider" | "collection" | "apiToken" | "aiUsage" | "auditLog" | "quotaRule" | "quotaRecord" | "kanbanGoal" | "kanbanTask" | "kanbanTaskLink" | "kanbanTaskAsset" | "kanbanTaskComment" | "kanbanTaskEvent" | "recentFileItem" | "jwks" | "oauthClient" | "oauthResource" | "oauthClientResource" | "oauthRefreshToken" | "oauthAccessToken" | "oauthConsent" | "oauthClientAssertion"
+    modelProps: "user" | "session" | "account" | "verification" | "authToken" | "team" | "runner" | "skill" | "teamMember" | "project" | "projectMember" | "shareLink" | "shareActivity" | "watermarkConfig" | "watermarkTemplate" | "watermarkFile" | "asset" | "storageKey" | "assetMetadataValue" | "assetAgentMd" | "assetComment" | "assetCommentAttachment" | "assetCommentReaction" | "assetEmbedding" | "invite" | "metadataField" | "notification" | "systemSettings" | "task" | "workflowTask" | "agent" | "agentSkill" | "mcpServer" | "agentMcpServer" | "mcpServerCredential" | "agentSession" | "agentSessionCommit" | "agentSessionEntry" | "userMetadata" | "model" | "provider" | "collection" | "apiToken" | "aiUsage" | "auditLog" | "quotaRule" | "quotaRecord" | "kanbanGoal" | "kanbanTask" | "kanbanTaskLink" | "kanbanTaskAsset" | "kanbanTaskComment" | "kanbanTaskEvent" | "recentFileItem" | "jwks" | "oauthClient" | "oauthResource" | "oauthClientResource" | "oauthRefreshToken" | "oauthAccessToken" | "oauthConsent" | "oauthClientAssertion"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -920,77 +922,77 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
-    Sandbox: {
-      payload: Prisma.$SandboxPayload<ExtArgs>
-      fields: Prisma.SandboxFieldRefs
+    Runner: {
+      payload: Prisma.$RunnerPayload<ExtArgs>
+      fields: Prisma.RunnerFieldRefs
       operations: {
         findUnique: {
-          args: Prisma.SandboxFindUniqueArgs<ExtArgs>
-          result: runtime.Types.Utils.PayloadToResult<Prisma.$SandboxPayload> | null
+          args: Prisma.RunnerFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RunnerPayload> | null
         }
         findUniqueOrThrow: {
-          args: Prisma.SandboxFindUniqueOrThrowArgs<ExtArgs>
-          result: runtime.Types.Utils.PayloadToResult<Prisma.$SandboxPayload>
+          args: Prisma.RunnerFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RunnerPayload>
         }
         findFirst: {
-          args: Prisma.SandboxFindFirstArgs<ExtArgs>
-          result: runtime.Types.Utils.PayloadToResult<Prisma.$SandboxPayload> | null
+          args: Prisma.RunnerFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RunnerPayload> | null
         }
         findFirstOrThrow: {
-          args: Prisma.SandboxFindFirstOrThrowArgs<ExtArgs>
-          result: runtime.Types.Utils.PayloadToResult<Prisma.$SandboxPayload>
+          args: Prisma.RunnerFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RunnerPayload>
         }
         findMany: {
-          args: Prisma.SandboxFindManyArgs<ExtArgs>
-          result: runtime.Types.Utils.PayloadToResult<Prisma.$SandboxPayload>[]
+          args: Prisma.RunnerFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RunnerPayload>[]
         }
         create: {
-          args: Prisma.SandboxCreateArgs<ExtArgs>
-          result: runtime.Types.Utils.PayloadToResult<Prisma.$SandboxPayload>
+          args: Prisma.RunnerCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RunnerPayload>
         }
         createMany: {
-          args: Prisma.SandboxCreateManyArgs<ExtArgs>
+          args: Prisma.RunnerCreateManyArgs<ExtArgs>
           result: BatchPayload
         }
         createManyAndReturn: {
-          args: Prisma.SandboxCreateManyAndReturnArgs<ExtArgs>
-          result: runtime.Types.Utils.PayloadToResult<Prisma.$SandboxPayload>[]
+          args: Prisma.RunnerCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RunnerPayload>[]
         }
         delete: {
-          args: Prisma.SandboxDeleteArgs<ExtArgs>
-          result: runtime.Types.Utils.PayloadToResult<Prisma.$SandboxPayload>
+          args: Prisma.RunnerDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RunnerPayload>
         }
         update: {
-          args: Prisma.SandboxUpdateArgs<ExtArgs>
-          result: runtime.Types.Utils.PayloadToResult<Prisma.$SandboxPayload>
+          args: Prisma.RunnerUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RunnerPayload>
         }
         deleteMany: {
-          args: Prisma.SandboxDeleteManyArgs<ExtArgs>
+          args: Prisma.RunnerDeleteManyArgs<ExtArgs>
           result: BatchPayload
         }
         updateMany: {
-          args: Prisma.SandboxUpdateManyArgs<ExtArgs>
+          args: Prisma.RunnerUpdateManyArgs<ExtArgs>
           result: BatchPayload
         }
         updateManyAndReturn: {
-          args: Prisma.SandboxUpdateManyAndReturnArgs<ExtArgs>
-          result: runtime.Types.Utils.PayloadToResult<Prisma.$SandboxPayload>[]
+          args: Prisma.RunnerUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RunnerPayload>[]
         }
         upsert: {
-          args: Prisma.SandboxUpsertArgs<ExtArgs>
-          result: runtime.Types.Utils.PayloadToResult<Prisma.$SandboxPayload>
+          args: Prisma.RunnerUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RunnerPayload>
         }
         aggregate: {
-          args: Prisma.SandboxAggregateArgs<ExtArgs>
-          result: runtime.Types.Utils.Optional<Prisma.AggregateSandbox>
+          args: Prisma.RunnerAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateRunner>
         }
         groupBy: {
-          args: Prisma.SandboxGroupByArgs<ExtArgs>
-          result: runtime.Types.Utils.Optional<Prisma.SandboxGroupByOutputType>[]
+          args: Prisma.RunnerGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.RunnerGroupByOutputType>[]
         }
         count: {
-          args: Prisma.SandboxCountArgs<ExtArgs>
-          result: runtime.Types.Utils.Optional<Prisma.SandboxCountAggregateOutputType> | number
+          args: Prisma.RunnerCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.RunnerCountAggregateOutputType> | number
         }
       }
     }
@@ -1361,6 +1363,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         count: {
           args: Prisma.ShareLinkCountArgs<ExtArgs>
           result: runtime.Types.Utils.Optional<Prisma.ShareLinkCountAggregateOutputType> | number
+        }
+      }
+    }
+    ShareActivity: {
+      payload: Prisma.$ShareActivityPayload<ExtArgs>
+      fields: Prisma.ShareActivityFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.ShareActivityFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ShareActivityPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.ShareActivityFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ShareActivityPayload>
+        }
+        findFirst: {
+          args: Prisma.ShareActivityFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ShareActivityPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.ShareActivityFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ShareActivityPayload>
+        }
+        findMany: {
+          args: Prisma.ShareActivityFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ShareActivityPayload>[]
+        }
+        create: {
+          args: Prisma.ShareActivityCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ShareActivityPayload>
+        }
+        createMany: {
+          args: Prisma.ShareActivityCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.ShareActivityCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ShareActivityPayload>[]
+        }
+        delete: {
+          args: Prisma.ShareActivityDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ShareActivityPayload>
+        }
+        update: {
+          args: Prisma.ShareActivityUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ShareActivityPayload>
+        }
+        deleteMany: {
+          args: Prisma.ShareActivityDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.ShareActivityUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.ShareActivityUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ShareActivityPayload>[]
+        }
+        upsert: {
+          args: Prisma.ShareActivityUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ShareActivityPayload>
+        }
+        aggregate: {
+          args: Prisma.ShareActivityAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateShareActivity>
+        }
+        groupBy: {
+          args: Prisma.ShareActivityGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.ShareActivityGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.ShareActivityCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.ShareActivityCountAggregateOutputType> | number
         }
       }
     }
@@ -3063,6 +3139,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         count: {
           args: Prisma.AgentSessionCountArgs<ExtArgs>
           result: runtime.Types.Utils.Optional<Prisma.AgentSessionCountAggregateOutputType> | number
+        }
+      }
+    }
+    AgentSessionCommit: {
+      payload: Prisma.$AgentSessionCommitPayload<ExtArgs>
+      fields: Prisma.AgentSessionCommitFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.AgentSessionCommitFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AgentSessionCommitPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.AgentSessionCommitFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AgentSessionCommitPayload>
+        }
+        findFirst: {
+          args: Prisma.AgentSessionCommitFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AgentSessionCommitPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.AgentSessionCommitFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AgentSessionCommitPayload>
+        }
+        findMany: {
+          args: Prisma.AgentSessionCommitFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AgentSessionCommitPayload>[]
+        }
+        create: {
+          args: Prisma.AgentSessionCommitCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AgentSessionCommitPayload>
+        }
+        createMany: {
+          args: Prisma.AgentSessionCommitCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.AgentSessionCommitCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AgentSessionCommitPayload>[]
+        }
+        delete: {
+          args: Prisma.AgentSessionCommitDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AgentSessionCommitPayload>
+        }
+        update: {
+          args: Prisma.AgentSessionCommitUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AgentSessionCommitPayload>
+        }
+        deleteMany: {
+          args: Prisma.AgentSessionCommitDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.AgentSessionCommitUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.AgentSessionCommitUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AgentSessionCommitPayload>[]
+        }
+        upsert: {
+          args: Prisma.AgentSessionCommitUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AgentSessionCommitPayload>
+        }
+        aggregate: {
+          args: Prisma.AgentSessionCommitAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateAgentSessionCommit>
+        }
+        groupBy: {
+          args: Prisma.AgentSessionCommitGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AgentSessionCommitGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.AgentSessionCommitCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AgentSessionCommitCountAggregateOutputType> | number
         }
       }
     }
@@ -5041,17 +5191,21 @@ export const TeamScalarFieldEnum = {
 export type TeamScalarFieldEnum = (typeof TeamScalarFieldEnum)[keyof typeof TeamScalarFieldEnum]
 
 
-export const SandboxScalarFieldEnum = {
+export const RunnerScalarFieldEnum = {
   id: 'id',
-  networkSandboxEnabled: 'networkSandboxEnabled',
-  allowedDomains: 'allowedDomains',
-  pendingDomains: 'pendingDomains',
+  name: 'name',
+  description: 'description',
+  keyPrefix: 'keyPrefix',
+  keyHash: 'keyHash',
+  isDefault: 'isDefault',
+  lastConnectedAt: 'lastConnectedAt',
+  lastDisconnectedAt: 'lastDisconnectedAt',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
   teamId: 'teamId'
 } as const
 
-export type SandboxScalarFieldEnum = (typeof SandboxScalarFieldEnum)[keyof typeof SandboxScalarFieldEnum]
+export type RunnerScalarFieldEnum = (typeof RunnerScalarFieldEnum)[keyof typeof RunnerScalarFieldEnum]
 
 
 export const SkillScalarFieldEnum = {
@@ -5119,6 +5273,8 @@ export const ShareLinkScalarFieldEnum = {
   defaultSortOrder: 'defaultSortOrder',
   viewMode: 'viewMode',
   fieldVisibility: 'fieldVisibility',
+  views: 'views',
+  lastViewedAt: 'lastViewedAt',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
   projectId: 'projectId',
@@ -5129,6 +5285,18 @@ export const ShareLinkScalarFieldEnum = {
 } as const
 
 export type ShareLinkScalarFieldEnum = (typeof ShareLinkScalarFieldEnum)[keyof typeof ShareLinkScalarFieldEnum]
+
+
+export const ShareActivityScalarFieldEnum = {
+  id: 'id',
+  shareLinkId: 'shareLinkId',
+  kind: 'kind',
+  userId: 'userId',
+  assetId: 'assetId',
+  createdAt: 'createdAt'
+} as const
+
+export type ShareActivityScalarFieldEnum = (typeof ShareActivityScalarFieldEnum)[keyof typeof ShareActivityScalarFieldEnum]
 
 
 export const WatermarkConfigScalarFieldEnum = {
@@ -5244,6 +5412,7 @@ export const AssetCommentScalarFieldEnum = {
   assetId: 'assetId',
   creatorId: 'creatorId',
   isCompleted: 'isCompleted',
+  isInternal: 'isInternal',
   completionLastChangedById: 'completionLastChangedById',
   replyToId: 'replyToId'
 } as const
@@ -5277,6 +5446,7 @@ export const AssetEmbeddingScalarFieldEnum = {
   id: 'id',
   startTime: 'startTime',
   endTime: 'endTime',
+  sprite: 'sprite',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
   assetId: 'assetId'
@@ -5388,6 +5558,7 @@ export const AgentScalarFieldEnum = {
   soul: 'soul',
   providerId: 'providerId',
   modelId: 'modelId',
+  runnerId: 'runnerId',
   teamId: 'teamId',
   config: 'config',
   createdAt: 'createdAt',
@@ -5468,10 +5639,22 @@ export const AgentSessionScalarFieldEnum = {
   type: 'type',
   name: 'name',
   createdAt: 'createdAt',
-  updatedAt: 'updatedAt'
+  updatedAt: 'updatedAt',
+  writerVersion: 'writerVersion',
+  accountedUsage: 'accountedUsage'
 } as const
 
 export type AgentSessionScalarFieldEnum = (typeof AgentSessionScalarFieldEnum)[keyof typeof AgentSessionScalarFieldEnum]
+
+
+export const AgentSessionCommitScalarFieldEnum = {
+  id: 'id',
+  sessionId: 'sessionId',
+  seq: 'seq',
+  data: 'data'
+} as const
+
+export type AgentSessionCommitScalarFieldEnum = (typeof AgentSessionCommitScalarFieldEnum)[keyof typeof AgentSessionCommitScalarFieldEnum]
 
 
 export const AgentSessionEntryScalarFieldEnum = {
@@ -6027,6 +6210,20 @@ export type ListEnumProjectMemberRoleFieldRefInput<$PrismaModel> = FieldRefInput
 
 
 /**
+ * Reference to a field of type 'Int'
+ */
+export type IntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'Int'>
+    
+
+
+/**
+ * Reference to a field of type 'Int[]'
+ */
+export type ListIntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'Int[]'>
+    
+
+
+/**
  * Reference to a field of type 'WatermarkStatus'
  */
 export type EnumWatermarkStatusFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'WatermarkStatus'>
@@ -6037,6 +6234,20 @@ export type EnumWatermarkStatusFieldRefInput<$PrismaModel> = FieldRefInputType<$
  * Reference to a field of type 'WatermarkStatus[]'
  */
 export type ListEnumWatermarkStatusFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'WatermarkStatus[]'>
+    
+
+
+/**
+ * Reference to a field of type 'ShareActivityKind'
+ */
+export type EnumShareActivityKindFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'ShareActivityKind'>
+    
+
+
+/**
+ * Reference to a field of type 'ShareActivityKind[]'
+ */
+export type ListEnumShareActivityKindFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'ShareActivityKind[]'>
     
 
 
@@ -6065,20 +6276,6 @@ export type EnumAssetTypeFieldRefInput<$PrismaModel> = FieldRefInputType<$Prisma
  * Reference to a field of type 'AssetType[]'
  */
 export type ListEnumAssetTypeFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'AssetType[]'>
-    
-
-
-/**
- * Reference to a field of type 'Int'
- */
-export type IntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'Int'>
-    
-
-
-/**
- * Reference to a field of type 'Int[]'
- */
-export type ListIntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'Int[]'>
     
 
 
@@ -6532,12 +6729,13 @@ export type GlobalOmitConfig = {
   verification?: Prisma.VerificationOmit
   authToken?: Prisma.AuthTokenOmit
   team?: Prisma.TeamOmit
-  sandbox?: Prisma.SandboxOmit
+  runner?: Prisma.RunnerOmit
   skill?: Prisma.SkillOmit
   teamMember?: Prisma.TeamMemberOmit
   project?: Prisma.ProjectOmit
   projectMember?: Prisma.ProjectMemberOmit
   shareLink?: Prisma.ShareLinkOmit
+  shareActivity?: Prisma.ShareActivityOmit
   watermarkConfig?: Prisma.WatermarkConfigOmit
   watermarkTemplate?: Prisma.WatermarkTemplateOmit
   watermarkFile?: Prisma.WatermarkFileOmit
@@ -6561,6 +6759,7 @@ export type GlobalOmitConfig = {
   agentMcpServer?: Prisma.AgentMcpServerOmit
   mcpServerCredential?: Prisma.McpServerCredentialOmit
   agentSession?: Prisma.AgentSessionOmit
+  agentSessionCommit?: Prisma.AgentSessionCommitOmit
   agentSessionEntry?: Prisma.AgentSessionEntryOmit
   userMetadata?: Prisma.UserMetadataOmit
   model?: Prisma.ModelOmit

@@ -72,10 +72,10 @@ export type AuthToken = Prisma.AuthTokenModel
  */
 export type Team = Prisma.TeamModel
 /**
- * Model Sandbox
+ * Model Runner
  * 
  */
-export type Sandbox = Prisma.SandboxModel
+export type Runner = Prisma.RunnerModel
 /**
  * Model Skill
  * 
@@ -101,6 +101,11 @@ export type ProjectMember = Prisma.ProjectMemberModel
  * 
  */
 export type ShareLink = Prisma.ShareLinkModel
+/**
+ * Model ShareActivity
+ * 
+ */
+export type ShareActivity = Prisma.ShareActivityModel
 /**
  * Model WatermarkConfig
  * 
@@ -216,6 +221,11 @@ export type McpServerCredential = Prisma.McpServerCredentialModel
  * 
  */
 export type AgentSession = Prisma.AgentSessionModel
+/**
+ * Model AgentSessionCommit
+ * 
+ */
+export type AgentSessionCommit = Prisma.AgentSessionCommitModel
 /**
  * Model AgentSessionEntry
  * 

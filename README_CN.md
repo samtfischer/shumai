@@ -13,10 +13,11 @@
   <a href="https://github.com/shumaiOne/shumai/releases"><img alt="GitHub latest release" src="https://img.shields.io/github/v/release/shumaiOne/shumai" /></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue" /></a>
   <a target="_blank" href="https://deepwiki.com/shumaiOne/shumai"><img alt="Ask DeepWiki" src="https://img.shields.io/badge/Ask-DeepWiki-6E56CF" /></a>
+  <a target="_blank" href="https://docs.qq.com/doc/DUmJRWndFVWJPQVRI"><img alt="微信群" src="https://img.shields.io/badge/WeChat-%E5%BE%AE%E4%BF%A1%E7%BE%A4-07C160" /></a>
 </p>
 
 <p align="center">
-  <a target="_blank" href="https://shumai.one/">官方网站</a> | <a target="_blank" href="https://docs.shumai.one/getting-started/overview">文档(英文)</a> | <a target="_blank" href="https://staging.shumai.one">在线演示</a> | <a target="_blank" href="README.md">English</a>
+  <a target="_blank" href="https://shumai.one/">官方网站</a> | <a target="_blank" href="https://docs.shumai.one/getting-started/overview">文档(英文)</a> | <a target="_blank" href="https://staging.shumai.one">在线演示</a> | <a target="_blank" href="https://shumai.discourse.group/">Discourse 论坛</a> | <a target="_blank" href="README.md">English</a>
 </p>
 
 ![Shumai 应用截图](docs/screenshot.webp)
@@ -268,6 +269,20 @@ Shumai 提供了独立的转码 Worker 镜像（支持 Docker Hub 与阿里云�
 ## 命令行工具 (CLI)
 
 Shumai 自带一个功能完备的命令行工具（CLI），支持你直接在终端里高效管理项目、文件夹、素材，批量上传文件/目录，以及快速创建新版本。
+
+macOS/Linux 可直接安装独立 CLI，无需安装 Node.js 或 Bun：
+
+```sh
+curl -fsSL https://github.com/shumaiOne/shumai/releases/latest/download/install.sh | sh
+```
+
+Windows 用户可使用 PowerShell：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://github.com/shumaiOne/shumai/releases/latest/download/install.ps1 | iex"
+```
+
+仍可通过 npm 安装：`npm install -g @shumai-one/shumai-cli`（需要 Node.js 22.12 或更高版本）。
 
 关于 CLI 的安装与详细使用指南，请参阅 [CLI Readme](apps/cli/README.md)。
 

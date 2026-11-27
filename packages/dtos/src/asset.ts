@@ -25,6 +25,16 @@ export const previewInfoSchema = z.object({
 })
 export type PreviewInfo = z.infer<typeof previewInfoSchema>
 
+const spriteLayoutSchema = z.object({
+  columns: z.number().int().positive(),
+  rows: z.number().int().positive(),
+  frameCount: z.number().int().positive(),
+})
+export type SpriteLayout = z.infer<typeof spriteLayoutSchema>
+
+const matchedSpriteSchema = spriteLayoutSchema.extend({ url: z.string() })
+export type MatchedSprite = z.infer<typeof matchedSpriteSchema>
+
 export const childPreviewSchema = z.object({
   type: z.string().nullable(),
   preview: previewInfoSchema.nullable(),
@@ -94,6 +104,7 @@ export const assetInfoSchema = z.object({
   sortIndex: z.string().optional().nullable(),
   startTime: z.number().optional().nullable(),
   endTime: z.number().optional().nullable(),
+  matchedSprite: matchedSpriteSchema.optional(),
   hasAgentsMd: z.boolean().optional(),
   commentsCount: z.number().optional(),
 
@@ -231,8 +242,17 @@ export const createCommentRequestSchema = z.object({
   annotations: z.any().optional(),
   second: z.number().optional(),
   attachmentIds: z.array(z.string()),
+  isInternal: z.boolean().optional(),
 })
 export type CreateCommentRequest = z.infer<typeof createCommentRequestSchema>
+
+export const updateCommentRequestSchema = z.object({
+  message: z.string().optional(),
+  isInternal: z.boolean().optional(),
+  second: z.number().min(0).nullable().optional(),
+  attachmentIds: z.array(z.string()).optional(),
+})
+export type UpdateCommentRequest = z.infer<typeof updateCommentRequestSchema>
 
 export const attachmentInfoSchema = z.object({
   id: z.string(),
@@ -275,6 +295,7 @@ export type CommentInfo = {
   updatedAt: string
   sessionId: string | null
   isCompleted: boolean
+  isInternal: boolean
   completionLastChangedBy: AssetUserInfo | null
   reactionCounts: CommentReactionCount[]
 }
@@ -294,6 +315,7 @@ export const commentInfoSchema: z.ZodType<CommentInfo> = z.object({
   updatedAt: z.string(),
   sessionId: z.string().nullable(),
   isCompleted: z.boolean(),
+  isInternal: z.boolean(),
   completionLastChangedBy: assetUserInfoSchema.nullable(),
   reactionCounts: z.array(commentReactionCountSchema),
 })
@@ -479,3 +501,18 @@ export type ExportCommentsRequest = z.infer<typeof exportCommentsRequestSchema>
 export const exportCommentsQuerySchema = exportCommentsRequestSchema
 /** @deprecated Use ExportCommentsRequest */
 export type ExportCommentsQuery = ExportCommentsRequest
+
+export const commentFrameQuerySchema = z.object({
+  second: z.coerce.number().refine((val) => Number.isFinite(val) && val >= 0, {
+    message: 'second must be a non-negative finite number',
+  }),
+  width: z.coerce.number().int().min(64).max(1280).optional().default(400),
+})
+export type CommentFrameQuery = z.infer<typeof commentFrameQuerySchema>
+
+export const printCommentsResponseSchema = z.object({
+  asset: assetInfoSchema,
+  breadcrumbs: z.array(z.string()),
+  comments: z.array(commentInfoSchema),
+})
+export type PrintCommentsResponse = z.infer<typeof printCommentsResponseSchema>
