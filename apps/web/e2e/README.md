@@ -67,12 +67,16 @@ apps/web/e2e/
 | Owner changes a team member role in the members dialog and permissions update | `tests/team/change-member-role.spec.ts` |
 | Owner manages resource quotas in settings and resets usage from the dashboard | `tests/team/quotas-settings.spec.ts` |
 | Owner creates an API token that is shown once, listed by hint, and authenticates API calls | `tests/team/api-tokens.spec.ts` |
-| Session logs stay within the dialog and scroll through long messages and expanded records on desktop and narrow screens | `tests/team/agent-session-logs.spec.ts` |
+| Session logs scroll through long messages and expanded records with the usage footer pinned and the token breakdown available on desktop and narrow screens | `tests/team/agent-session-logs.spec.ts` |
+| Provider cards open the editor by click and keyboard, keep menu actions independent, and show a scrollable model preview on desktop and mobile | `tests/team/provider-model-refresh.spec.ts` |
 
 ### project
 | Test | File |
 |---|---|
 | Owner creates a project with a cover image | `tests/project/create-project.spec.ts` |
+| Owner opens project cards in new tabs with middle-click and modifier-click | `tests/project/open-in-new-tab.spec.ts` |
+| Owner opens a folder card and a file row in new tabs from the context menu | `tests/project/open-in-new-tab.spec.ts` |
+| Owner opens the transcript action when available, searches for both Chinese scripts and English without resizing the dialog, tracks progress across a refresh, and reuses the project status across folders | `tests/project/generate-transcripts.spec.ts` |
 | Owner uploads a file or an unsupported file via the "Upload File" context menu action | `tests/project/upload-file.spec.ts` |
 | Owner deletes a file, finds it in recently deleted, and restores it | `tests/project/delete-restore.spec.ts` |
 | Owner deletes a folder and still sees its contents preview and countdown in recently deleted | `tests/project/delete-restore.spec.ts` |
@@ -117,6 +121,9 @@ apps/web/e2e/
 | Upload a txt file, wait for transcode, and create a comment with draw | `tests/file/txt-draw-comment.spec.ts` |
 | Upload an image file, wait for transcode, and create a comment with draw | `tests/file/image-draw-comment.spec.ts` |
 | Upload a video file, wait for transcode, and create a comment with draw at a non-zero timestamp | `tests/file/video-draw-comment.spec.ts` |
+| Read and search saved video transcripts, switch to Traditional Chinese, resize the desktop panel, jump to a segment, pause and resume playback following through manual scrolling and sync, and check mobile and version-stack behavior | `tests/file/view-transcript.spec.ts` |
+| Edit video transcript text inline, verify playback pauses and timestamps survive a blank edit, retry a failed save, and check reviewer permissions | `tests/file/view-transcript.spec.ts` |
+| Generate a transcript from the empty video detail transcript panel when transcription is enabled, poll single-file status, handle failed jobs, transition to saved segments, and hide the toggle for reviewers | `tests/file/view-transcript.spec.ts` |
 | Upload an audio file, wait for transcode, and create a comment at a non-zero timestamp | `tests/file/audio-timestamp-comment.spec.ts` |
 | Create internal and public comments, verify internal comments are hidden on public share links | `tests/file/internal-comment-and-edit.spec.ts` |
 | Author edits comment text, switches to internal, removes timestamp, and updates attachments | `tests/file/internal-comment-and-edit.spec.ts` |

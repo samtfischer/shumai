@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { Hono } from 'hono'
 import authnRoute from './authn'
 import { teamService } from '@shumai/core/src/team/team'
+import { transcriptService } from '@shumai/core/src/transcript/transcript'
 
 describe('authn api', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -13,9 +14,11 @@ describe('authn api', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
   })
 
   it('GET /signup-info', async () => {
+    vi.spyOn(transcriptService, 'isGenerationEnabled').mockResolvedValue(false)
     mockGetSignupInfo.mockResolvedValue({
       initialized: true,
       demoMode: false,
@@ -29,6 +32,16 @@ describe('authn api', () => {
       initialized: true,
       demoMode: false,
       archiveStorageEnabled: false,
+      transcriptionEnabled: false,
     })
+  })
+
+  it('advertises transcription when generation is enabled', async () => {
+    vi.spyOn(transcriptService, 'isGenerationEnabled').mockResolvedValue(true)
+    mockGetSignupInfo.mockResolvedValue({ initialized: true, demoMode: false })
+
+    const res = await new Hono().route('/', authnRoute).request('/signup-info')
+
+    expect(await res.json()).toMatchObject({ transcriptionEnabled: true })
   })
 })

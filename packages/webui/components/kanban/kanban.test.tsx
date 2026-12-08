@@ -18,6 +18,7 @@ import {
   getStatusBadgeColor,
   getPriorityLabel,
   getPriorityBadgeColor,
+  canChangeTaskStatus,
 } from './kanban-types'
 import { KanbanCard } from './kanban-card'
 import { KanbanHeader } from './kanban-header'
@@ -147,6 +148,24 @@ describe('Kanban UI Unit & Component Tests', () => {
       expect(getStatusBadgeColor(KanbanTaskStatus.BLOCKED)).toContain('red')
     })
 
+    it('allows status changes for owners, editors, reporters, creators and assignees only', () => {
+      const task = {
+        creator: { id: 'creator-1', name: 'Creator' },
+        reporter: { id: 'reporter-1', name: 'Reporter' },
+        assignee: { id: 'assignee-1', name: 'Assignee' },
+      }
+      expect(canChangeTaskStatus(task, 'other', 'owner')).toBe(true)
+      expect(canChangeTaskStatus(task, 'other', 'Editor')).toBe(true)
+      expect(canChangeTaskStatus(task, 'creator-1', 'viewer')).toBe(true)
+      expect(canChangeTaskStatus(task, 'reporter-1', 'viewer')).toBe(true)
+      expect(canChangeTaskStatus(task, 'assignee-1', 'viewer')).toBe(true)
+      expect(canChangeTaskStatus(task, 'other', 'viewer')).toBe(false)
+      // An unknown user never matches a missing reporter or assignee
+      expect(
+        canChangeTaskStatus({ ...task, reporter: null, assignee: null }, undefined, undefined),
+      ).toBe(false)
+    })
+
     it('maps priority to labels and colors', () => {
       expect(getPriorityLabel(KanbanTaskPriority.LOW)).toBeDefined()
       expect(getPriorityLabel(KanbanTaskPriority.URGENT)).toBeDefined()
@@ -261,6 +280,16 @@ describe('Kanban UI Unit & Component Tests', () => {
         />,
       )
       expect(container.querySelector('button')).toBeNull()
+
+      // Unknown currentUserId must not match a null reporter
+      rerender(
+        <KanbanCard
+          task={{ ...mockManualTask, reporter: null, assignee: null }}
+          onClick={vi.fn()}
+          onDelete={onDelete}
+        />,
+      )
+      expect(container.querySelector('button')).toBeNull()
     })
 
     it('enforces card drag permission: enabled for owner, editor, reporter, or assignee; disabled for unassigned reviewers', () => {
@@ -330,6 +359,19 @@ describe('Kanban UI Unit & Component Tests', () => {
           onClick={vi.fn()}
           currentUserRole="reviewer"
           currentUserId="stranger-user"
+        />,
+      )
+      expect(mockUseDraggable).toHaveBeenLastCalledWith(expect.objectContaining({ disabled: true }))
+
+      // 5. Disabled when currentUserId is undefined even if reporter and assignee are null
+      render(
+        <KanbanCard
+          task={{
+            ...mockManualTask,
+            reporter: null,
+            assignee: null,
+          }}
+          onClick={vi.fn()}
         />,
       )
       expect(mockUseDraggable).toHaveBeenLastCalledWith(expect.objectContaining({ disabled: true }))

@@ -158,6 +158,7 @@ export const WorkflowTaskType = {
   ai_metadata_autofill: 'ai_metadata_autofill',
   chat: 'chat',
   ai_embedding: 'ai_embedding',
+  ai_transcription: 'ai_transcription',
   query_embedding_for_search: 'query_embedding_for_search',
   agent_tool_call: 'agent_tool_call',
   kanban_agent_run: 'kanban_agent_run',
@@ -281,7 +282,8 @@ export type ShareActivityKind = (typeof ShareActivityKind)[keyof typeof ShareAct
 export const AgentType = {
   chat: 'chat',
   autofill: 'autofill',
-  embedding: 'embedding'
+  embedding: 'embedding',
+  transcription: 'transcription'
 } as const
 
 export type AgentType = (typeof AgentType)[keyof typeof AgentType]

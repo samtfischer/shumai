@@ -90,6 +90,7 @@ export const assetInfoSchema = z.object({
   targetProjectId: z.string().optional().nullable(),
   parentId: z.string().optional().nullable(),
   status: z.string(),
+  mediaType: z.string().nullable().optional(),
   proxyType: z.enum(['image', 'video', 'audio', 'pdf', '3d']).nullable().optional(),
   latestChildren: z.array(childPreviewSchema).optional(),
   preview: previewInfoSchema.nullable().optional(),

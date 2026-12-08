@@ -8,13 +8,7 @@ declare global {
       writes: import('./generated/prisma/internal/prismaNamespace').JsonValue[]
     }
 
-    export interface AgentSessionUsage {
-      inputTokens: number
-      outputTokens: number
-      cacheReadTokens: number
-      totalTokens: number
-      cost: number
-    }
+    export type AgentSessionUsage = import('@shumai/dtos').AiUsageMetrics
 
     export type PiSessionEntryData = { [key: string]: unknown }
 
@@ -129,6 +123,7 @@ declare global {
       transcode?: TranscodeSettings
       turntable?: TurntableSettings
       gotenberg?: GotenbergSettings
+      embeddingServer?: { url?: string }
       mediaGeneration?: MediaGenerationSettings
       appearance?: AppearanceSettings
       emailNotification?: EmailNotificationSettings
@@ -383,6 +378,7 @@ declare global {
       imageAnnotation?: ImageAnnotationSpec
       pdfPages?: PdfPagesSpec
       videoChunks?: VideoChunksSpec
+      transcription?: { language: string | null; model: string }
       /** Render that produced this result, if any (set by the read_asset pipeline). */
       assetRead?: AssetReadRequest
       watermark?: WatermarkTaskPayload
@@ -409,6 +405,7 @@ declare global {
 
     export interface WorkflowTaskOutput {
       error?: string
+      transcription?: { transcriptId: string; language: string } | { noSpeech: true }
       recoveryAttempts?: number
       [key: string]: unknown
     }

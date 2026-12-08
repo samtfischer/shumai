@@ -1,5 +1,10 @@
-import type { AssetInfo } from '@shumai/dtos'
-import type { ShareLinkInfo } from '@shumai/dtos'
+import {
+  isTranscriptVideoReady,
+  selectTranscriptVideoProxyKey,
+  type AssetInfo,
+  type ShareLinkInfo,
+} from '@shumai/dtos'
+import { getTranscriptVideo } from '@/ui/lib/transcript'
 import { m } from '@/ui/paraglide/messages.js'
 import {
   ContextMenuContent,
@@ -16,6 +21,7 @@ import {
   ArchiveRestore,
   Download,
   Edit,
+  ExternalLink,
   FolderPlus,
   Trash2,
   UploadCloud,
@@ -27,6 +33,7 @@ import {
   Copy,
   Layers,
   ScanSearch,
+  Captions,
 } from 'lucide-react'
 import { CopyContextMenuSub } from './copy-submenu'
 import { isImageItem, type CopyKind } from './copy-options'
@@ -34,11 +41,13 @@ import { isImageItem, type CopyKind } from './copy-options'
 interface FileBrowserContextMenuProps {
   item: AssetInfo | null
   selectedIds: Set<string>
+  openInNewTabHref?: string
   onRename: (item: AssetInfo) => void
   onDelete: (items: AssetInfo[]) => void
   onDownload: (items: AssetInfo[]) => void
   onCopy?: (kind: CopyKind, items: AssetInfo[]) => void
   onFindSimilar?: (item: AssetInfo) => void
+  onGenerateTranscripts?: (assetId: string, name: string) => void
   onRestore: (items: AssetInfo[]) => void
   onArchive?: (items: AssetInfo[]) => void
   onRestoreArchive?: (items: AssetInfo[]) => void
@@ -69,11 +78,13 @@ interface FileBrowserContextMenuProps {
 export function FileBrowserContextMenu({
   item,
   selectedIds,
+  openInNewTabHref,
   onRename,
   onDelete,
   onDownload,
   onCopy,
   onFindSimilar,
+  onGenerateTranscripts,
   onRestore,
   onArchive,
   onRestoreArchive,
@@ -241,6 +252,9 @@ export function FileBrowserContextMenu({
       </ContextMenuItem>
     )
 
+  const transcriptVideo = getTranscriptVideo(item)
+  const transcriptReady = transcriptVideo && isTranscriptVideoReady(transcriptVideo.status)
+
   const contextMenuContent =
     isItemSelected && selectedIds.size > 1 ? (
       <ContextMenuContent
@@ -337,6 +351,14 @@ export function FileBrowserContextMenu({
           e.preventDefault()
         }}
       >
+        {openInNewTabHref && (
+          <ContextMenuItem
+            onSelect={() => window.open(openInNewTabHref, '_blank', 'noopener,noreferrer')}
+          >
+            <ExternalLink className="mr-2 h-4 w-4" />
+            <span>{m.open_in_new_tab()}</span>
+          </ContextMenuItem>
+        )}
         {canEdit && (
           <ContextMenuItem
             onSelect={() => {
@@ -352,6 +374,19 @@ export function FileBrowserContextMenu({
           <span>{m.download()}</span>
         </ContextMenuItem>
         {findSimilarItem}
+        {canEdit &&
+          onGenerateTranscripts &&
+          transcriptVideo &&
+          (transcriptReady ||
+            ['uploading', 'uploaded', 'processing'].includes(transcriptVideo.status)) && (
+            <ContextMenuItem
+              disabled={!transcriptReady || !selectTranscriptVideoProxyKey(item.media)}
+              onSelect={() => onGenerateTranscripts(transcriptVideo.id, transcriptVideo.name)}
+            >
+              <Captions className="mr-2 h-4 w-4" />
+              <span>{m.generate_transcripts()}</span>
+            </ContextMenuItem>
+          )}
         <CopyContextMenuSub
           items={itemsToModify}
           context={{

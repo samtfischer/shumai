@@ -87,6 +87,7 @@ interface FileCardProps {
   isRecents?: boolean
   selectedCount?: number
   fields?: MetadataFieldInfo[]
+  isTranscribing?: boolean
   isShareView?: boolean
   isPublic?: boolean
   canEdit?: boolean
@@ -124,6 +125,7 @@ export function FileCard({
   isRecents,
   selectedCount,
   fields = [],
+  isTranscribing = false,
   isShareView,
   isPublic = false,
   canEdit = true,
@@ -345,6 +347,8 @@ export function FileCard({
     }
   } else if (isProcessing) {
     statusText = m.preparing()
+  } else if (isTranscribing) {
+    statusText = m.transcript_generating()
   }
 
   const failedErrorMessage = displayItem.media?.error || m.processing_failed()
@@ -615,7 +619,11 @@ export function FileCard({
               }}
             >
               <TooltipTrigger asChild>
-                <p ref={creatorRef} className="text-sm line-clamp-2 h-[2lh] text-muted-foreground">
+                <p
+                  ref={creatorRef}
+                  data-testid="file-card-metadata"
+                  className="text-sm line-clamp-2 h-[2lh] text-muted-foreground"
+                >
                   {statusText ??
                     (displayItem.sizeByte && displayItem.sizeByte > 0
                       ? creatorText
@@ -629,11 +637,13 @@ export function FileCard({
                   side="bottom"
                   className="max-w-md break-all text-wrap [text-wrap:normal] text-left"
                 >
-                  {displayItem.sizeByte && displayItem.sizeByte > 0
-                    ? creatorText
-                      ? `${creatorText} • ${formatSize(displayItem.sizeByte)}`
-                      : formatSize(displayItem.sizeByte)
-                    : creatorText}
+                  {isTranscribing
+                    ? m.transcript_generating()
+                    : displayItem.sizeByte && displayItem.sizeByte > 0
+                      ? creatorText
+                        ? `${creatorText} • ${formatSize(displayItem.sizeByte)}`
+                        : formatSize(displayItem.sizeByte)
+                      : creatorText}
                 </TooltipContent>
               )}
             </Tooltip>

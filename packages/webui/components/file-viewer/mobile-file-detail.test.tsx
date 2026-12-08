@@ -56,6 +56,18 @@ vi.mock('@/ui/api/client', () => ({
       },
       files: {
         ':fileId': {
+          transcripts: {
+            $get: vi.fn().mockResolvedValue({
+              ok: true,
+              json: async () => ({ languages: [] }),
+            }),
+          },
+          'transcription-status': {
+            $get: vi.fn().mockResolvedValue({
+              ok: true,
+              json: async () => null,
+            }),
+          },
           comments: {
             $get: vi.fn().mockResolvedValue({
               ok: true,
@@ -63,6 +75,12 @@ vi.mock('@/ui/api/client', () => ({
             }),
           },
         },
+      },
+      'signup-info': {
+        $get: vi.fn().mockResolvedValue({
+          ok: true,
+          json: async () => ({ transcriptionEnabled: false }),
+        }),
       },
       me: {
         $get: vi.fn().mockResolvedValue({

@@ -8,9 +8,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **kanban**: Change a task's status from the task window with the new **Status** field, which also works on phones. The task moves to the end of the new column, the same as dropping it on that column on the board. Users who cannot change the status see it read-only.
+
 ### Fixed
 
+- **settings**: Fix Settings and the Team Dashboard on phones, where the section menu filled the whole screen and tapping a section showed nothing. On small screens the sections now appear as a row of tabs you can swipe through, with the section content below.
+- **navigation**: Fix the phone menu staying open when you tap the page you are already on.
+
 ### Changed
+
+## [0.7.3] - 2026-12-06
+
+### Added
+
+- **sessions**: See total tokens and estimated cost in the session logs footer, with a breakdown of input, output, and cached tokens.
+- **projects**: Middle-click or Command/Ctrl-click a project to open it in a new tab. Use **Open in new tab** in a file or folder's context menu to keep your current view open.
+- **video**: Introduce video transcription to generate timestamped transcripts directly in Shumai. Start transcription from a video's menu or the video player with automatic language detection or a searchable language picker, then follow playback, jump to any segment, search transcript text, or edit segments inline.
+
+  Video transcription runs locally on the same Embedding Server used for semantic search (which can also be configured and tested under **Team Settings → Integrations**):
+  - **New deployments**: Already enabled out of the box when using the Embedding (`docker-compose.embedding.yaml`) or Full (`docker-compose.full.yaml`) Docker Compose templates.
+  - **Existing deployments**: Update to the latest `shumaione/embedding-server` image (`v0.1.3` or newer) and enable the Transcript Agent by adding `ENABLE_TRANSCRIPTION_AGENT: 'true'` to your Shumai environment configuration (or by creating and enabling the Transcript Agent under **Team Settings → Agents**).
+
+  See the [Video Transcription guide](https://docs.shumai.one/using-shumai/transcription) for setup and usage details.
+
+### Fixed
+
+- **storage**: Download HTML, SVG, and other unsupported preview formats when opened from local storage.
+
+### Changed
+
+- **provider**: Open a provider card to edit its settings, or use its refresh button to choose new models to add. Use Add Provider to set up a new provider.
 
 ## [0.7.2] - 2026-11-27
 

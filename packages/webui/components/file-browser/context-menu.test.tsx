@@ -9,6 +9,7 @@ import type { AssetInfo } from '@shumai/dtos'
 describe('FileBrowserContextMenu', () => {
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
   })
 
   const stackItem: AssetInfo = {
@@ -29,6 +30,15 @@ describe('FileBrowserContextMenu', () => {
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
   } as AssetInfo
+
+  const fullProxy = {
+    id: 'proxy-480p',
+    url: '/video-480p.mp4',
+    key: 'video-480p.mp4',
+    width: 854,
+    height: 480,
+    size: 100,
+  }
 
   const renderWithMenu = (
     item: AssetInfo,
@@ -59,6 +69,123 @@ describe('FileBrowserContextMenu', () => {
       </ContextMenu>,
     )
   }
+
+  it('opens the supplied URL in a new tab for a read-only member', () => {
+    const url = '/projects/project-123/files/file-123'
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    renderWithMenu(fileItem, { canEdit: false, openInNewTabHref: url })
+
+    fireEvent.contextMenu(screen.getByTestId('context-trigger'))
+    const newTabItem = screen.getByRole('menuitem', { name: 'Open in new tab' })
+    fireEvent.pointerUp(newTabItem, { button: 2, pointerType: 'mouse' })
+    expect(open).not.toHaveBeenCalled()
+
+    fireEvent.click(newTabItem)
+    expect(open).toHaveBeenCalledWith(url, '_blank', 'noopener,noreferrer')
+  })
+
+  it('keeps the menu open when the right button is released over Move to', () => {
+    const onMoveTo = vi.fn()
+    renderWithMenu(fileItem, { onMoveTo })
+
+    fireEvent.contextMenu(screen.getByTestId('context-trigger'))
+    const moveTo = screen.getByRole('menuitem', { name: 'Move to' })
+    fireEvent.pointerUp(moveTo, { button: 2, pointerType: 'mouse' })
+    expect(onMoveTo).not.toHaveBeenCalled()
+    expect(screen.getByRole('menu')).toBeTruthy()
+
+    fireEvent.click(moveTo)
+    expect(onMoveTo).toHaveBeenCalledWith([fileItem])
+  })
+
+  it('omits the new-tab action for a multi-item selection', () => {
+    renderWithMenu(fileItem, {
+      files: [fileItem, stackItem],
+      selectedIds: new Set([fileItem.id, stackItem.id]),
+      openInNewTabHref: '/projects/project-123/files/file-123',
+    })
+
+    fireEvent.contextMenu(screen.getByTestId('context-trigger'))
+
+    expect(screen.queryByRole('menuitem', { name: 'Open in new tab' })).toBeNull()
+  })
+
+  it('starts transcription on the displayed archived video in a stack', () => {
+    const onGenerateTranscripts = vi.fn()
+    renderWithMenu(
+      {
+        ...stackItem,
+        proxyType: 'video',
+        media: { videoTranscodes: [fullProxy] },
+        versionStack: {
+          id: stackItem.id,
+          versions: [
+            { id: 'old', name: 'old.mp4', version: 1, current: false },
+            { id: 'current', name: 'current.mp4', version: 2, current: true, status: 'archived' },
+          ],
+        },
+      },
+      { onGenerateTranscripts },
+    )
+
+    fireEvent.contextMenu(screen.getByTestId('context-trigger'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Generate Transcripts' }))
+
+    expect(onGenerateTranscripts).toHaveBeenCalledWith('current', 'current.mp4')
+  })
+
+  it.each(['archiving', 'archived', 'restoring'])(
+    'starts transcription on a video that is %s',
+    (status) => {
+      const onGenerateTranscripts = vi.fn()
+      renderWithMenu(
+        { ...fileItem, proxyType: 'video', status, media: { videoTranscodes: [fullProxy] } },
+        { onGenerateTranscripts },
+      )
+
+      fireEvent.contextMenu(screen.getByTestId('context-trigger'))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Generate Transcripts' }))
+
+      expect(onGenerateTranscripts).toHaveBeenCalledWith(fileItem.id, fileItem.name)
+    },
+  )
+
+  it.each([
+    { status: 'uploaded', media: undefined },
+    { status: 'processing', media: { videoTranscodes: [fullProxy] } },
+    { status: 'processed', media: { videoPreview: { url: '/preview.mp4', key: 'preview.mp4' } } },
+    { status: 'archived', media: undefined },
+  ])('disables generation for a $status video until a full proxy is ready', ({ status, media }) => {
+    const onGenerateTranscripts = vi.fn()
+    renderWithMenu(
+      { ...fileItem, mediaType: 'video/mp4', status, media },
+      { onGenerateTranscripts },
+    )
+
+    fireEvent.contextMenu(screen.getByTestId('context-trigger'))
+    const action = screen.getByRole('menuitem', { name: 'Generate Transcripts' })
+    expect(action.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(action)
+    expect(onGenerateTranscripts).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {
+      label: 'a read-only member',
+      item: { ...fileItem, proxyType: 'video' as const },
+      canEdit: false,
+    },
+    { label: 'a non-video asset', item: fileItem, canEdit: true },
+    {
+      label: 'an audio-only upload with a video MIME type',
+      item: { ...fileItem, proxyType: 'audio' as const, mediaType: 'video/mp4' },
+      canEdit: true,
+    },
+  ])('hides the action for $label', ({ item, canEdit }) => {
+    renderWithMenu(item, { canEdit, onGenerateTranscripts: vi.fn() })
+    fireEvent.contextMenu(screen.getByTestId('context-trigger'))
+    expect(screen.queryByRole('menuitem', { name: 'Generate Transcripts' })).toBeNull()
+  })
 
   it('renders Manage versions for version_stack item when canEdit is true', () => {
     const onManageVersions = vi.fn()

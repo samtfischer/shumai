@@ -2951,6 +2951,7 @@ export class AssetService {
         targetProjectId: a.type === AssetType.symlink ? (a.target?.projectId ?? a.projectId ?? null) : null,
         parentId: a.parentId ?? null,
         status: latestVersion.status,
+        mediaType: latestVersion.mediaType,
         proxyType,
         latestChildren,
         preview,
