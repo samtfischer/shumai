@@ -1394,6 +1394,114 @@ describe('AssetService', () => {
     expect(listWithReplies.data[0].replies[1].id).toBe(r2.id)
   })
 
+  it('sorts whole comment threads by timecode before paginating and keeps untimed threads last', async () => {
+    const { user, assets } = await setupBasicAssets()
+    const assetId = assets.fileA1.id
+    const create = (second: number | null, replyToId?: string) =>
+      prisma.assetComment.create({ data: { assetId, creatorId: user.id, second, replyToId } })
+    const late = await create(90)
+    const untimed = await create(null)
+    const start = await create(0)
+    const sameTime = await create(90)
+    const reply = await create(5, start.id)
+
+    const first = await assetService.listComments(assetId, { first: 2, sort: 'timecode' }, user.id)
+    const second = await assetService.listComments(
+      assetId,
+      { first: 2, after: first.pageInfo.cursor, sort: 'timecode' },
+      user.id,
+    )
+    expect(first.pageInfo.total).toBe(4)
+    expect(first.data[0]?.replies.map(({ id }) => id)).toEqual([reply.id])
+    expect([...first.data, ...second.data].map(({ id }) => id)).toEqual([
+      start.id,
+      ...[late.id, sameTime.id].sort(),
+      untimed.id,
+    ])
+    expect(second.pageInfo.cursor).toBeUndefined()
+    const created = await assetService.listComments(assetId, { sort: 'created' }, user.id)
+    expect(created.data.map(({ id }) => id)).toEqual(
+      [late.id, untimed.id, start.id, sameTime.id].sort(),
+    )
+  })
+
+  it('lists timed roots and replies with compact previews for the requested asset', async () => {
+    const { user, assets } = await setupBasicAssets()
+    const assetId = assets.fileA1.id
+    const root = await prisma.assetComment.create({
+      data: { assetId, creatorId: user.id, second: 0, message: 'A'.repeat(360) },
+    })
+    const untimed = await prisma.assetComment.create({
+      data: { assetId, creatorId: user.id },
+    })
+    const reply = await prisma.assetComment.create({
+      data: {
+        assetId,
+        creatorId: user.id,
+        replyToId: untimed.id,
+        second: 12.5,
+        message: `For <@${user.id}> and <@unknown-user-id>`,
+      },
+    })
+    await prisma.assetComment.create({
+      data: { assetId: assets.fileA2.id, creatorId: user.id, second: 1 },
+    })
+
+    const markers = await assetService.listCommentTimeline(assetId)
+    expect(markers).toHaveLength(2)
+    expect(markers).toEqual(
+      expect.arrayContaining([
+        {
+          id: root.id,
+          threadId: root.id,
+          second: 0,
+          creator: { id: user.id, name: user.name },
+          preview: 'A'.repeat(280),
+        },
+        {
+          id: reply.id,
+          threadId: untimed.id,
+          second: 12.5,
+          creator: { id: user.id, name: user.name },
+          preview: `For @${user.name} and @…`,
+        },
+      ]),
+    )
+    expect(await assetService.listCommentTimeline(assets.fileB1v1.id)).toEqual([])
+  })
+
+  it('loads one full comment thread with markup and scopes the lookup to the asset', async () => {
+    const { user, assets } = await setupBasicAssets()
+    const assetId = assets.fileA1.id
+    const root = await prisma.assetComment.create({ data: { assetId, creatorId: user.id } })
+    const annotation = {
+      type: 'box' as const,
+      color: '#ff0000',
+      points: [
+        [0, 0],
+        [1, 1],
+      ],
+    }
+    const reply = await prisma.assetComment.create({
+      data: {
+        assetId,
+        creatorId: user.id,
+        replyToId: root.id,
+        second: 4,
+        annotation: [annotation],
+      },
+    })
+    const thread = await assetService.getCommentThread(assetId, root.id, user.id)
+    expect(thread.id).toBe(root.id)
+    expect(thread.replies).toMatchObject([{ id: reply.id, second: 4, annotations: [annotation] }])
+    await expect(
+      assetService.getCommentThread(assets.fileA2.id, root.id, user.id),
+    ).rejects.toMatchObject({ status: 404 })
+    await expect(assetService.getCommentThread(assetId, reply.id, user.id)).rejects.toMatchObject({
+      status: 404,
+    })
+  })
+
   it('can mark comments as complete and incomplete', async () => {
     const { user, assets } = await setupBasicAssets()
 
@@ -5927,6 +6035,57 @@ describe('AssetService — natural sort by name', () => {
       expect(s3Service.getObject).toHaveBeenCalledWith(
         expect.any(String),
         'files/asset/hls/master.m3u8',
+      )
+    })
+
+    it('limits a Main10 master to the renditions supported by playback', async () => {
+      const { project, rootFolder } = await setupHlsAssets()
+      const file = await prisma.asset.create({
+        data: {
+          name: 'main10.mp4',
+          type: AssetType.file,
+          projectId: project.id,
+          parentId: rootFolder.id,
+          status: AssetStatus.processed,
+          media: {
+            duration: 1,
+            filesize: 1000,
+            frames: 25,
+            videoTranscodes: [],
+            imageTranscodes: [],
+            finishedAt: new Date().toISOString(),
+            metadata: null,
+            original: null,
+            isHls: true,
+            hls: { key: 'files/asset/hls/master.m3u8', resolutions: [] },
+            hevcHls: {
+              key: 'files/asset/hls/hevc/master.m3u8',
+              codec: 'hevc',
+              resolutions: [
+                { resolution: '1080p', width: 1920, height: 1080 },
+                { resolution: '720p', width: 1280, height: 720 },
+              ],
+            },
+          },
+        },
+      })
+      const high = '#EXT-X-STREAM-INF:BANDWIDTH=4000000\n1080p/index.m3u8\n'
+      const low = '#EXT-X-STREAM-INF:BANDWIDTH=2000000\n720p/index.m3u8\n'
+      vi.mocked(s3Service.getObject).mockResolvedValueOnce({
+        buffer: Buffer.from(`#EXTM3U\n${high}${low}`),
+      } as Awaited<ReturnType<typeof s3Service.getObject>>)
+
+      const master = await assetService.getHlsMasterPlaylist({
+        assetId: file.id,
+        codec: 'hevc',
+        renditions: ['720p'],
+      })
+      expect(master).toBe(
+        '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\n720p/index.m3u8?codec=hevc\n',
+      )
+      expect(s3Service.getObject).toHaveBeenCalledWith(
+        expect.any(String),
+        'files/asset/hls/hevc/master.m3u8',
       )
     })
 

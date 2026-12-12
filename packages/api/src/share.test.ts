@@ -1085,6 +1085,22 @@ describe('Share API', () => {
       )
       expect(shareService.addAssetToShare).toHaveBeenCalledWith('share1', { assetIds: ['asset1'] })
     })
+
+    test('returns a bad request when Core rejects an asset outside the share project', async () => {
+      const message = 'Share links can only include assets from their own project'
+      vi.spyOn(shareService, 'addAssetToShare').mockRejectedValue(
+        new HTTPException(400, { message }),
+      )
+
+      const res = await app.request('/shares/share1/assets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ assetIds: ['asset1'] }),
+      })
+
+      expect(res.status).toBe(400)
+      expect(await res.text()).toBe(message)
+    })
   })
 
   describe('Watermark API', () => {
@@ -1289,6 +1305,39 @@ describe('Share API', () => {
   })
 
   describe('GET /shares/:shareId/files/:fileId/m3u8 routes', () => {
+    test('keeps the HEVC selector and password on a watermarked playlist', async () => {
+      const access = vi.spyOn(shareService, 'verifyPublicAccess').mockResolvedValue({
+        id: 'share1',
+        watermarkConfigId: 'wm1',
+      } as Awaited<ReturnType<typeof shareService.verifyPublicAccess>>)
+      const master = vi
+        .spyOn(assetService, 'getHlsMasterPlaylist')
+        .mockResolvedValue(
+          '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\n720p/index.m3u8?codec=hevc\n',
+        )
+      const variant = vi.spyOn(assetService, 'getHlsVariantPlaylist').mockResolvedValue('#EXTM3U\n')
+      const prefix = '/shares/share1/files/file1/m3u8'
+      const res = await app.request(`${prefix}/master.m3u8?codec=hevc&p=protected%20share`)
+      expect(res.status).toBe(200)
+      expect(await res.text()).toContain('720p/index.m3u8?codec=hevc&p=protected%20share')
+      expect(master).toHaveBeenCalledWith({
+        assetId: 'file1',
+        watermarkConfigId: 'wm1',
+        codec: 'hevc',
+      })
+
+      expect(
+        (await app.request(`${prefix}/720p/index.m3u8?codec=hevc&p=protected%20share`)).status,
+      ).toBe(200)
+      expect(access).toHaveBeenLastCalledWith('share1', 'file1', 'protected share')
+      expect(variant).toHaveBeenCalledWith({
+        assetId: 'file1',
+        resolution: '720p',
+        watermarkConfigId: 'wm1',
+        codec: 'hevc',
+      })
+    })
+
     test('returns master playlist with query password preserved in variant URLs', async () => {
       vi.spyOn(shareService, 'verifyPublicAccess').mockResolvedValue({
         id: 'share1',

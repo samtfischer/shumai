@@ -66,9 +66,13 @@ apps/web/e2e/
 | Owner removes a member via the members dialog; the membership is deleted from the DB | `tests/team/remove-member.spec.ts` |
 | Owner changes a team member role in the members dialog and permissions update | `tests/team/change-member-role.spec.ts` |
 | Owner manages resource quotas in settings and resets usage from the dashboard | `tests/team/quotas-settings.spec.ts` |
+| Video Transcoding shows five settings cards, and the owner's 10-bit proxy choice persists after selecting it by click or keyboard | `tests/team/transcode-settings.spec.ts` |
 | Owner creates an API token that is shown once, listed by hint, and authenticates API calls | `tests/team/api-tokens.spec.ts` |
 | Session logs scroll through long messages and expanded records with the usage footer pinned and the token breakdown available on desktop and narrow screens | `tests/team/agent-session-logs.spec.ts` |
 | Provider cards open the editor by click and keyboard, keep menu actions independent, and show a scrollable model preview on desktop and mobile | `tests/team/provider-model-refresh.spec.ts` |
+| Kanban tasks open in a phone sheet with tabs that preserve edits and drafts, and open in a two-column editor on desktop | `tests/team/kanban-task-editor.spec.ts` |
+| The Kanban task sheet fills the space above the phone keyboard and keeps long descriptions visible and editable | `tests/team/kanban-task-editor.spec.ts` |
+| A linked task opens in a phone sheet over the asset dialog and supports the target-folder picker | `tests/team/kanban-task-editor.spec.ts` |
 
 ### project
 | Test | File |
@@ -121,6 +125,7 @@ apps/web/e2e/
 | Upload a txt file, wait for transcode, and create a comment with draw | `tests/file/txt-draw-comment.spec.ts` |
 | Upload an image file, wait for transcode, and create a comment with draw | `tests/file/image-draw-comment.spec.ts` |
 | Upload a video file, wait for transcode, and create a comment with draw at a non-zero timestamp | `tests/file/video-draw-comment.spec.ts` |
+| Open a clustered video comment outside the first page, see its markup, and remember timecode sorting | `tests/file/video-draw-comment.spec.ts` |
 | Read and search saved video transcripts, switch to Traditional Chinese, resize the desktop panel, jump to a segment, pause and resume playback following through manual scrolling and sync, and check mobile and version-stack behavior | `tests/file/view-transcript.spec.ts` |
 | Edit video transcript text inline, verify playback pauses and timestamps survive a blank edit, retry a failed save, and check reviewer permissions | `tests/file/view-transcript.spec.ts` |
 | Generate a transcript from the empty video detail transcript panel when transcription is enabled, poll single-file status, handle failed jobs, transition to saved segments, and hide the toggle for reviewers | `tests/file/view-transcript.spec.ts` |

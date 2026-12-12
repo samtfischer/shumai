@@ -14,10 +14,14 @@ import { calculateFrameCenterTime, resolveTotalFrames } from './utils'
 import { clampFrame as clampFrameUtil } from '../../compare/compare-utils'
 import type { ComparePaneHandle, DisplayTranscode, PaneReportedState } from '../../compare/types'
 import { getVideoResolutionLabel } from '@/ui/lib/media'
+import { m } from '@/ui/paraglide/messages.js'
+import { hasHdrVideoDisplay, useVideoProxyPlayback } from './use-video-proxy-playback'
+import { HevcPlaybackUnavailable } from './hevc-playback-unavailable'
 
 interface CompareVideoPaneProps {
   file: AssetInfo
   shareId?: string
+  allowDownload?: boolean
   isActive: boolean
   /** Whether this pane's audio should be muted (only the active side plays audio). */
   muted?: boolean
@@ -31,26 +35,11 @@ interface CompareVideoPaneProps {
   onPlay?: () => void
 }
 
-function computeResolutions(file: AssetInfo): DisplayTranscode[] {
-  // Only transcoded proxy versions are ever displayed; the raw original file
-  // is never used as a playback source.
-  const isHls = Boolean(file.media?.isHls && file.media.hls?.url)
-  const baseTranscodes = isHls
-    ? (file.media?.hls?.resolutions ?? [])
-    : (file.media?.videoTranscodes ?? [])
-
-  return baseTranscodes.map((t) => ({
-    ...t,
-    resolution: getVideoResolutionLabel(t),
-  }))
-}
-
 function getInitialResolution(resolutions: DisplayTranscode[]): DisplayTranscode | null {
   if (resolutions.length === 0) return null
   if (typeof window === 'undefined') return resolutions[0]
 
-  const prefersHdr =
-    typeof window.matchMedia === 'function' && window.matchMedia('(dynamic-range: high)').matches
+  const prefersHdr = hasHdrVideoDisplay()
   const hasHdr = resolutions.some((r) => r.hdr)
   const hasSdr = resolutions.some((r) => !r.hdr)
 
@@ -72,6 +61,7 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
     {
       file,
       shareId,
+      allowDownload,
       isActive,
       muted = true,
       volume = 1,
@@ -118,8 +108,12 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
     const containerDuration = metadata?.duration || 0
     const totalFrames = resolveTotalFrames({ dbTotalFrames, containerDuration, frameRate })
 
-    const isHls = Boolean(file.media?.isHls && file.media.hls?.url)
-    const resolutions = computeResolutions(file)
+    const playback = useVideoProxyPlayback(file)
+    const { isHls, hlsUrl, usingMain10, failMain10, restorePlayback } = playback
+    const resolutions: DisplayTranscode[] = playback.resolutions.map((t) => ({
+      ...t,
+      resolution: getVideoResolutionLabel(t),
+    }))
     const initialRes = isHls ? null : getInitialResolution(resolutions)
     const [currentResolution, setCurrentResolution] = useState(
       isHls ? 'Auto' : (initialRes?.resolution ?? ''),
@@ -127,8 +121,8 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
     const [isCurrentHdr, setIsCurrentHdr] = useState(initialRes?.hdr)
     const [activeAutoResolution, setActiveAutoResolution] = useState<string | undefined>(undefined)
     const pendingResolutionCorrectionRef = useRef<(() => void) | null>(null)
-    const isHlsManualSupported = !isHls || Boolean(Hls.isSupported())
-    const currentSrcRef = useRef(isHls ? file.media!.hls!.url : initialRes?.url)
+    const isHlsManualSupported = !isHls || (!playback.nativeHls && Hls.isSupported())
+    const currentSrcRef = useRef(isHls ? hlsUrl : initialRes?.url)
 
     const isAudio = file.proxyType === 'audio'
     const { currentFrame, seekToFrame } = useFramePlayer(videoRef, frameRate, totalFrames, isAudio)
@@ -171,7 +165,7 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
       setCurrentResolution(isHls ? 'Auto' : (res?.resolution ?? ''))
       setIsCurrentHdr(res?.hdr)
       setActiveAutoResolution(undefined)
-      currentSrcRef.current = isHls ? file.media!.hls!.url : res?.url
+      currentSrcRef.current = isHls ? hlsUrl : res?.url
       if (waitingTimeoutRef.current) {
         clearTimeout(waitingTimeoutRef.current)
         waitingTimeoutRef.current = null
@@ -179,14 +173,14 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
       setIsLoading(true)
       setIsPlayerReady(false)
       setHasStartedPlaying(false)
-    }, [file.id, Boolean(isHls ? file.media?.hls?.url : initialRes?.url)])
+    }, [file.id, Boolean(isHls ? hlsUrl : initialRes?.url), usingMain10])
 
     // Initialize player (Hls.js or native HTML5 video)
     useEffect(() => {
       const video = videoRef.current
       if (!video) return
 
-      const targetSrc = isHls ? file.media!.hls!.url! : (currentSrcRef.current ?? '')
+      const targetSrc = currentSrcRef.current
       if (!targetSrc) return
 
       if (hlsRef.current) {
@@ -204,7 +198,7 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
       let hls: Hls | null = null
 
       if (isHls) {
-        if (Hls.isSupported()) {
+        if (!playback.nativeHls && Hls.isSupported()) {
           hls = new Hls({
             autoStartLoad: true,
             startLevel: -1,
@@ -235,6 +229,7 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
 
           hls.on(Hls.Events.ERROR, (_event, eventData) => {
             if (eventData.fatal) {
+              if (failMain10(video)) return
               switch (eventData.type) {
                 case Hls.ErrorTypes.NETWORK_ERROR:
                   hls?.startLoad()
@@ -286,6 +281,7 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
         setIsPlayerReady(true)
       }
       const handleCanPlay = () => {
+        restorePlayback(video)
         clearWaitingTimeout()
         setIsLoading(false)
         setIsPlayerReady(true)
@@ -329,6 +325,11 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
         setPlayerMuted(video.muted || false)
       }
       const handleRateChange = () => setPlaybackRate(video.playbackRate || 1)
+      const handleError = () => {
+        failMain10(video)
+        clearWaitingTimeout()
+        setIsLoading(false)
+      }
 
       if (video.readyState >= 2) {
         setIsLoading(false)
@@ -347,6 +348,7 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
       video.addEventListener('progress', handleProgress)
       video.addEventListener('volumechange', handleVolumeChange)
       video.addEventListener('ratechange', handleRateChange)
+      video.addEventListener('error', handleError)
 
       return () => {
         clearWaitingTimeout()
@@ -362,6 +364,7 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
         video.removeEventListener('progress', handleProgress)
         video.removeEventListener('volumechange', handleVolumeChange)
         video.removeEventListener('ratechange', handleRateChange)
+        video.removeEventListener('error', handleError)
 
         if (pendingResolutionCorrectionRef.current) {
           pendingResolutionCorrectionRef.current()
@@ -373,7 +376,15 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
           hlsRef.current = null
         }
       }
-    }, [file.id])
+    }, [
+      file.id,
+      Boolean(isHls ? hlsUrl : initialRes?.url),
+      isHls,
+      playback.nativeHls,
+      usingMain10,
+      failMain10,
+      restorePlayback,
+    ])
 
     // Apply muted / volume (audio routing: only active side unmuted)
     useEffect(() => {
@@ -403,7 +414,7 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
           buffered,
           activeAutoResolution,
           isHlsManualSupported,
-          isLoading,
+          isLoading: isLoading && !playback.unavailable,
         },
       }
       onStateChange(state)
@@ -423,6 +434,8 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
       activeAutoResolution,
       isHlsManualSupported,
       isLoading,
+      playback.unavailable,
+      usingMain10,
     ])
 
     // Propagate active playhead time
@@ -697,7 +710,10 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
       onRequestTogglePlay?.()
     }, [isActive, isLoading, onActivate, onRequestTogglePlay])
 
-    if (!file.media?.metadata || resolutions.length === 0) {
+    if (
+      !file.media?.metadata ||
+      (resolutions.length === 0 && !playback.waiting && !playback.unavailable)
+    ) {
       const isProcessing =
         file.status === 'processing' || file.status === 'uploaded' || file.status === 'pending'
 
@@ -712,7 +728,6 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
           </div>
         )
       }
-
       return (
         <div className="flex h-full w-full items-center justify-center bg-black">
           <p className="text-muted-foreground">{m.media_not_available()}</p>
@@ -792,7 +807,7 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
         )}
 
         {/* Loading Spinner Overlay */}
-        {isLoading && (
+        {isLoading && !playback.unavailable && (
           <div
             className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/20 transition-opacity duration-200"
             data-testid="compare-video-loading-spinner"
@@ -803,7 +818,7 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
           </div>
         )}
 
-        {!isLoading && !hasStartedPlaying && !isDrawing && (
+        {!playback.unavailable && !isLoading && !hasStartedPlaying && !isDrawing && (
           <div
             className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/20 transition-opacity duration-200"
             data-testid="compare-video-play-overlay"
@@ -812,6 +827,15 @@ export const CompareVideoPane = forwardRef<ComparePaneHandle, CompareVideoPanePr
               <Play className="ml-1 h-8 w-8 fill-white text-white" />
             </div>
           </div>
+        )}
+        {playback.unavailable && (
+          <HevcPlaybackUnavailable
+            onDownload={
+              allowDownload && playback.downloadKey
+                ? () => void handleDownload(playback.downloadKey)
+                : undefined
+            }
+          />
         )}
       </div>
     )

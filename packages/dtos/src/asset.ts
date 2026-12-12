@@ -78,6 +78,41 @@ export const mediaMetadataSchema = z.object({
 })
 export type MediaMetadata = z.infer<typeof mediaMetadataSchema>
 
+export const hlsPlaylistQuerySchema = z.object({
+  codec: z.literal('hevc').optional(),
+  renditions: z
+    .string()
+    .regex(/^\d{3,4}p(?:,\d{3,4}p){0,4}$/)
+    .transform((value) => value.split(','))
+    .optional(),
+})
+
+const videoProxyRenditionSchema = z.object({
+  width: z.number(),
+  height: z.number(),
+  resolution: z.string().optional(),
+  hdr: z.boolean().optional(),
+  codecString: z.string().optional(),
+  videoRange: z.enum(['sdr', 'pq', 'hlg']).optional(),
+  bitrate: z.number().optional(),
+  masteringDisplay: z.boolean().optional(),
+  codec: z.enum(['h264', 'hevc']).optional(),
+})
+
+const hlsPlaylistSchema = z.object({
+  key: z.string(),
+  url: z.string().optional(),
+  codec: z.enum(['h264', 'hevc']).optional(),
+  resolutions: z
+    .array(
+      videoProxyRenditionSchema.extend({
+        key: z.string().optional(),
+        url: z.string().optional(),
+      }),
+    )
+    .optional(),
+})
+
 export const assetInfoSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -114,15 +149,11 @@ export const assetInfoSchema = z.object({
       original: z.object({ key: z.string().optional() }).optional(),
       videoTranscodes: z
         .array(
-          z.object({
+          videoProxyRenditionSchema.extend({
             id: z.string(),
             url: z.string(),
             key: z.string(),
-            width: z.number(),
-            height: z.number(),
             size: z.number(),
-            resolution: z.string().optional(),
-            hdr: z.boolean().optional(),
           }),
         )
         .optional(),
@@ -138,27 +169,17 @@ export const assetInfoSchema = z.object({
           }),
         )
         .optional(),
-      videoPreview: z.object({ url: z.string(), key: z.string().optional() }).optional(),
-      pdfTranscode: z.object({ url: z.string(), key: z.string().optional() }).optional(),
-      isHls: z.boolean().optional(),
-      hls: z
+      videoPreview: z
         .object({
-          key: z.string(),
-          url: z.string().optional(),
-          resolutions: z
-            .array(
-              z.object({
-                width: z.number(),
-                height: z.number(),
-                resolution: z.string().optional(),
-                hdr: z.boolean().optional(),
-                key: z.string().optional(),
-                url: z.string().optional(),
-              }),
-            )
-            .optional(),
+          url: z.string(),
+          key: z.string().optional(),
+          codec: z.enum(['h264', 'hevc']).optional(),
         })
         .optional(),
+      pdfTranscode: z.object({ url: z.string(), key: z.string().optional() }).optional(),
+      isHls: z.boolean().optional(),
+      hls: hlsPlaylistSchema.optional(),
+      hevcHls: hlsPlaylistSchema.extend({ codec: z.literal('hevc') }).optional(),
       proxyType: z.enum(['image', 'video', 'audio', 'pdf', '3d']).nullable().optional(),
       metadata: mediaMetadataSchema.optional(),
       error: z.string().optional(),
@@ -321,6 +342,22 @@ export const commentInfoSchema: z.ZodType<CommentInfo> = z.object({
   reactionCounts: z.array(commentReactionCountSchema),
 })
 
+export const commentSortSchema = z.enum(['created', 'timecode'])
+export type CommentSort = z.infer<typeof commentSortSchema>
+
+export const listAssetCommentsQuerySchema = paginationParamsSchema.extend({
+  sort: commentSortSchema.optional(),
+})
+
+export const commentTimelineMarkerSchema = z.object({
+  id: z.string(),
+  threadId: z.string(),
+  second: z.number(),
+  creator: assetUserInfoSchema,
+  preview: z.string().nullable(),
+})
+export type CommentTimelineMarker = z.infer<typeof commentTimelineMarkerSchema>
+
 export const completeCommentRequestSchema = z.object({
   isCompleted: z.boolean(),
 })
@@ -394,7 +431,15 @@ export interface VideoTranscode {
   size: number
   resolution?: string
   hdr?: boolean
+  codec?: VideoProxyCodec
+  codecString?: string
+  videoRange?: VideoProxyRange
+  bitrate?: number
+  masteringDisplay?: boolean
 }
+
+export type VideoProxyCodec = 'h264' | 'hevc'
+export type VideoProxyRange = 'sdr' | 'pq' | 'hlg'
 
 export const postAttachmentRequestSchema = z.object({
   fileName: z.string(),
