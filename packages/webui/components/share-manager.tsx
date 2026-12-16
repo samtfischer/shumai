@@ -21,7 +21,6 @@ import { SnapToPointer } from './dnd-modifiers'
 import { useUiStore } from '@/ui/stores/ui'
 import { useUserMetadataStore } from '@/ui/stores/user-metadata'
 import { useTopNavStore } from '@/ui/stores/top-nav'
-import type { ShareLinkInfo } from '@shumai/dtos'
 import { toast } from 'sonner'
 import { m } from '@/ui/paraglide/messages.js'
 
@@ -57,7 +56,7 @@ export default function ShareManager({
         param: { shareId },
       })
       if (!res.ok) throw new Error(m.failed_fetch_share_link())
-      return (await res.json()) as unknown as ShareLinkInfo
+      return await res.json()
     },
   })
 
@@ -130,7 +129,7 @@ export default function ShareManager({
         },
       })
       if (!res.ok) throw new Error(m.failed_fetch_folders())
-      return (await res.json()) as unknown as AssetInfoPaginatedList
+      return await res.json()
     },
     enabled: !!currentFolderId,
     initialPageParam: '',
@@ -156,7 +155,7 @@ export default function ShareManager({
         },
       })
       if (!res.ok) throw new Error(m.failed_fetch_files())
-      return (await res.json()) as unknown as AssetInfoPaginatedList
+      return await res.json()
     },
     enabled: !!currentFolderId,
     initialPageParam: '',

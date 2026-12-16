@@ -24,6 +24,17 @@ import { sanitizeFilename } from '@shumai/core/src/utils/filename'
 import { getProxyType, isHtmlDocument, isOfficeDocument } from '@shumai/core/src/utils/mime'
 import { logger } from '@shumai/core/src/logger'
 
+import { getMaxRequestBodySize } from './request-limit'
+
+export class UploadSizeError extends Error {
+  constructor(
+    readonly maxSize: number,
+    readonly files: { name: string; size: number }[],
+  ) {
+    super('Upload exceeds the request size limit')
+  }
+}
+
 export class UploadService {
   constructor(private readonly prismaClient: typeof prisma = prisma) {}
 
@@ -35,18 +46,25 @@ export class UploadService {
     const taskName =
       visibleFiles.length === 1 ? visibleFiles[0].name : `${visibleFiles.length} Items`
 
+    const storageBackend = getStorageBackend()
+    const maxSize = getMaxRequestBodySize()
+    const oversized: { name: string; size: number }[] = []
     let total = 0
     const countTotalFiles = (nodes: FileNode[]) => {
       for (const node of nodes) {
         if (node.name.startsWith('.')) continue
         if (node.type === 'file') {
           total++
+          if (storageBackend === 'local' && node.size > maxSize) {
+            oversized.push({ name: node.name, size: node.size })
+          }
         } else {
           countTotalFiles(node.children)
         }
       }
     }
     countTotalFiles(req.files)
+    if (oversized.length) throw new UploadSizeError(maxSize, oversized)
 
     const task = await this.prismaClient.task.create({
       data: {
@@ -102,7 +120,7 @@ export class UploadService {
     return {
       taskId: task.id,
       presignedUrls: presignedUrls,
-      storageBackend: getStorageBackend(),
+      storageBackend,
       createdAssets: createdAssets,
     }
   }
@@ -334,8 +352,7 @@ export class UploadService {
         const hardwareAcceleration = settings?.transcode?.hardwareAcceleration || 'off'
         const hlsEnabled = settings?.transcode?.hlsEnabled ?? false
         const hlsResolutions = settings?.transcode?.hlsResolutions
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await new VideoTranscoder(tx as any, asset.id, team.id, projectId)
+        await new VideoTranscoder(tx, asset.id, team.id, projectId)
           .setStrategy(strategy)
           .setVideoResolutions(videoResolutions)
           .setHardwareAcceleration(hardwareAcceleration)
@@ -346,13 +363,9 @@ export class UploadService {
           .withPoster()
           .submit()
       } else if (isAudio) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await new VideoTranscoder(tx as any, asset.id, team.id, projectId)
-          .setThreads(threads)
-          .submit()
+        await new VideoTranscoder(tx, asset.id, team.id, projectId).setThreads(threads).submit()
       } else if (isImage) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await new ImageTranscoder(tx as any, asset.id, team.id, projectId).withThumbnail().submit()
+        await new ImageTranscoder(tx, asset.id, team.id, projectId).withThumbnail().submit()
       } else if (isPdf) {
         const isOffice = isOfficeDocument(asset.mediaType, asset.name)
         const isHtml = isHtmlDocument(asset.mediaType, asset.name)
@@ -368,11 +381,7 @@ export class UploadService {
           }
         }
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await new PdfTranscoder(tx as any, asset.id, team.id, projectId)
-          .withSprite()
-          .withPoster()
-          .submit()
+        await new PdfTranscoder(tx, asset.id, team.id, projectId).withSprite().withPoster().submit()
       } else if (is3D) {
         const turntableAvailable = await turntableService.isAvailable(team.id)
         if (!turntableAvailable) {
@@ -383,8 +392,7 @@ export class UploadService {
           return
         }
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await new ModelTranscoder(tx as any, asset.id, team.id, projectId)
+        await new ModelTranscoder(tx, asset.id, team.id, projectId)
           .withSprite()
           .withPoster()
           .submit()

@@ -1,10 +1,18 @@
+import { assert } from 'vitest'
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { prisma, AssetStatus, AssetType } from '@shumai/db'
 import { setupTestDbHooks } from '@shumai/db/test'
-import { workflowService, TaskQueueTranscode } from '@shumai/workflow-core'
+import {
+  DBOS,
+  defineStep,
+  getLocalTaskAbortSignal,
+  workflowService,
+  TaskQueueTranscode,
+} from '@shumai/workflow-core'
 import { initTranscodeWorkflows } from '@shumai/transcode'
 import { s3Service } from '@shumai/core/src/s3/s3'
 import { assetService } from '@shumai/core/src/asset/asset'
+import { readHdr10Metadata } from '@shumai/core/src/transcode/video-proxy'
 import { fileURLToPath } from 'url'
 import * as path from 'path'
 import * as fs from 'fs'
@@ -13,6 +21,36 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 
 const execFileAsync = promisify(execFile)
+
+// Use a real child and DBOS timer with a short deadline. The input is paced so
+// even a fast encoder cannot finish before the deadline.
+const children: ReturnType<typeof execFile>[] = []
+const timedEncode = defineStep(
+  async () => {
+    const operation = execFileAsync(
+      'ffmpeg',
+      [
+        '-loglevel',
+        'error',
+        '-re',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=s=64x64:r=10:d=10',
+        '-f',
+        'null',
+        '-',
+      ],
+      { signal: getLocalTaskAbortSignal(), killSignal: 'SIGKILL' },
+    )
+    children.push(operation.child)
+    await operation
+  },
+  { name: 'timedEncode', timeoutMs: 500, retryOnTimeout: false },
+)
+const timeoutWorkflow = DBOS.registerWorkflow(async () => timedEncode(), {
+  name: 'testVideoTimeout',
+})
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const fixturesDir = path.resolve(currentDir, '../fixtures')
@@ -78,18 +116,55 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     }
   })
 
+  it('terminates FFmpeg on the first DBOS timeout without retrying', async () => {
+    try {
+      await expect(timeoutWorkflow()).rejects.toThrow(/timed out/)
+      expect(children).toHaveLength(1)
+      await expect.poll(() => children[0].signalCode).toBe('SIGKILL')
+    } finally {
+      for (const child of children.splice(0)) {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      }
+    }
+  })
+
   it.each([
-    { source: 'sdr8', mode: 'hevc', hls: true, expected: ['h264'] },
-    { source: 'sdr10', mode: 'h264_hevc', hls: false, expected: ['h264', 'hevc'] },
-    { source: 'pq', mode: 'h264', hls: true, expected: ['h264'] },
-    { source: 'pq', mode: 'h264_hevc', hls: true, expected: ['h264', 'hevc'] },
-    { source: 'hlg', mode: 'hevc', hls: true, expected: ['hevc'] },
+    {
+      source: 'sdr8',
+      mode: 'hevc',
+      hls: true,
+      hardwareAcceleration: undefined,
+      expected: ['h264'],
+    },
+    {
+      source: 'sdr10',
+      mode: 'h264_hevc',
+      hls: false,
+      hardwareAcceleration: undefined,
+      expected: ['h264', 'hevc'],
+    },
+    { source: 'pq', mode: 'h264', hls: true, hardwareAcceleration: undefined, expected: ['h264'] },
+    {
+      source: 'pq',
+      mode: 'h264_hevc',
+      hls: true,
+      hardwareAcceleration: undefined,
+      expected: ['h264', 'hevc'],
+    },
+    { source: 'hlg', mode: 'hevc', hls: true, hardwareAcceleration: undefined, expected: ['hevc'] },
+    {
+      source: 'pq',
+      mode: 'hevc',
+      hls: true,
+      hardwareAcceleration: 'auto' as const,
+      expected: ['hevc'],
+    },
   ] as const)(
-    'encodes $source with proxy mode $mode and HLS $hls',
-    async ({ source, mode, hls, expected }) => {
+    'encodes $source with proxy mode $mode, HLS $hls, hwaccel $hardwareAcceleration',
+    async ({ source, mode, hls, hardwareAcceleration, expected }) => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-main10-'))
       const bucket = process.env.S3_BUCKET!
-      const key = `proxy-modes/${source}-${mode}/source.mp4`
+      const key = `proxy-modes/${source}-${mode}${hardwareAcceleration ? `-${hardwareAcceleration}` : ''}/source.mp4`
       const hdr = source === 'pq' || source === 'hlg'
       const transfer = source === 'pq' ? 'smpte2084' : source === 'hlg' ? 'bt2020-10' : 'bt709'
       const colors = [
@@ -163,42 +238,130 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
             storageKeyId: storageKey.id,
           },
         })
-        const task = await prisma.workflowTask.create({
-          data: {
-            type: 'transcode_video',
-            status: 'pending',
-            assetId: asset.id,
-            projectId: project.id,
-            teamId: team.id,
-            payload: {
+        const createTask = (videoProxyMode: typeof mode = mode, hlsEnabled: boolean = hls) =>
+          prisma.workflowTask.create({
+            data: {
+              type: 'transcode_video',
+              status: 'pending',
+              assetId: asset.id,
               projectId: project.id,
-              transcode: { videoProxyMode: mode, hlsEnabled: hls, hlsResolutions: ['480p'] },
+              teamId: team.id,
+              payload: {
+                projectId: project.id,
+                transcode: {
+                  videoProxyMode,
+                  hlsEnabled,
+                  hlsResolutions: ['480p'],
+                  ...(hardwareAcceleration && { hardwareAcceleration }),
+                },
+              },
             },
-          },
-        })
-        expect((await workflowService.executeWait(task, 45000)).status).toBe('completed')
+          })
+        let completedKey: string | undefined
+        let completedTag: string | undefined
+        if (source === 'sdr10') {
+          // Start with a completed HLS stream, then lose a segment before the retry.
+          await workflowService.executeWait(await createTask('h264', true), 45000)
+          const segment = path.posix.join(path.posix.dirname(key), 'hls/480p/segment_000.m4s')
+          expect(await s3Service.deleteObject(bucket, segment)).toBe(1)
+          // A corrupt HEVC object forces a real ffprobe failure after H.264 succeeds.
+          const broken = key.replace('source.mp4', 'source-480p-hevc.mp4')
+          await s3Service.putObject(bucket, broken, Buffer.from('bad'), 3, 'video/mp4')
+          const first = await createTask(mode, true)
+          await expect(workflowService.executeWait(first, 45000)).rejects.toThrow(
+            /ffprobe|transcoding failed/i,
+          )
+          // The task fails before the workflow finishes updating the asset.
+          await expect
+            .poll(async () => (await DBOS.getWorkflowStatus(first.id))?.status)
+            .toBe('ERROR')
+          const failed = await prisma.asset.findUniqueOrThrow({ where: { id: asset.id } })
+          expect(failed.status).toBe('failed')
+          expect(failed.media?.isHls).toBeFalsy()
+          expect(failed.media?.hls).toBeUndefined()
+          expect(failed.media?.videoTranscodes.map((item) => item.codec)).toEqual(['h264'])
+          completedKey = failed.media?.videoTranscodes[0].key
+          assert(completedKey)
+          completedTag = (await s3Service.headObject(bucket, completedKey)).eTag
+          const info = await s3Service.getObject(
+            bucket,
+            path.posix.join(path.posix.dirname(key), 'info.json'),
+          )
+          const manifest = JSON.parse(info.buffer.toString())
+          expect(manifest.videoTranscodes).toEqual(failed.media?.videoTranscodes)
+          expect(manifest.hls).toBeUndefined()
+          await s3Service.deleteObject(bucket, broken)
+
+          // Replay from the failed encode with the original workflow ID and checkpoints.
+          const steps = await DBOS.listWorkflowSteps(first.id)
+          const encode = steps?.find((step) => step.name === 'transcodeVideoActivity' && step.error)
+          assert(encode)
+          const saved = steps?.findLast(
+            (step) =>
+              step.name === 'updateAssetMediaActivity' && step.functionID < encode.functionID,
+          )
+          assert(saved?.completedAtEpochMs)
+          const replay = await DBOS.rewindWorkflow(first.id, {
+            startStep: encode.functionID,
+            queueName: TaskQueueTranscode,
+          })
+          await replay.getResult()
+          const replayed = await DBOS.listWorkflowSteps(first.id)
+          expect(
+            replayed?.find((step) => step.functionID === saved.functionID)?.completedAtEpochMs,
+          ).toBe(saved.completedAtEpochMs)
+          const recovered = await prisma.asset.findUniqueOrThrow({ where: { id: asset.id } })
+          expect(recovered.media?.videoTranscodes.map((item) => item.codec)).toEqual(expected)
+          expect(recovered.status).toBe('processed')
+        }
+        expect((await workflowService.executeWait(await createTask(), 45000)).status).toBe(
+          'completed',
+        )
+        if (completedKey)
+          expect((await s3Service.headObject(bucket, completedKey)).eTag).toBe(completedTag)
+        if (source === 'sdr8') {
+          const segment = path.posix.join(path.posix.dirname(key), 'hls/480p/segment_000.m4s')
+          const tag = (await s3Service.headObject(bucket, segment)).eTag
+          expect((await workflowService.executeWait(await createTask(), 45000)).status).toBe(
+            'completed',
+          )
+          expect((await s3Service.headObject(bucket, segment)).eTag).toBe(tag)
+          await s3Service.deleteObject(bucket, segment)
+          expect((await workflowService.executeWait(await createTask(), 45000)).status).toBe(
+            'completed',
+          )
+          expect((await s3Service.headObject(bucket, segment)).size).toBeGreaterThan(0)
+        }
         const media = (await prisma.asset.findUniqueOrThrow({ where: { id: asset.id } })).media!
         expect(media.videoTranscodes.map(({ codec }) => codec)).toEqual(expected)
         expect(media.videoPreview?.codec).toBe(expected[0])
 
-        for (const proxy of media.videoTranscodes) {
-          expect(proxy.key).toBeDefined()
-          const output = path.join(directory, `${proxy.codec}.mp4`)
-          await s3Service.downloadToFile(bucket, proxy.key!, output)
+        const expectedPqHdr10 = {
+          masterDisplay: 'G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50)',
+          maxCll: '1000,400',
+        }
+        const probeVideoStream = async (file: string) => {
           const { stdout } = await execFileAsync('ffprobe', [
             '-v',
             'error',
             '-select_streams',
             'v:0',
-            '-show_entries',
-            'stream=codec_name,codec_tag_string,pix_fmt,color_range,color_space,color_transfer,color_primaries',
+            '-show_streams',
             '-of',
             'json',
-            output,
+            file,
           ])
+          return JSON.parse(stdout).streams[0] as Record<string, unknown>
+        }
+
+        for (const proxy of media.videoTranscodes) {
+          expect(proxy.key).toBeDefined()
+          const output = path.join(directory, `${proxy.codec}.mp4`)
+          await s3Service.downloadToFile(bucket, proxy.key!, output)
+          const stream = await probeVideoStream(output)
           const main10 = proxy.codec === 'hevc'
           /* eslint-disable @typescript-eslint/naming-convention -- FFprobe JSON field names. */
-          expect(JSON.parse(stdout).streams[0]).toMatchObject({
+          expect(stream).toMatchObject({
             codec_name: proxy.codec,
             codec_tag_string: main10 ? 'hvc1' : 'avc1',
             pix_fmt: main10 ? 'yuv420p10le' : 'yuv420p',
@@ -208,7 +371,13 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
             color_space: main10 && hdr ? 'bt2020nc' : 'bt709',
           })
           /* eslint-enable @typescript-eslint/naming-convention */
-          if (!main10 && hdr) expect(JSON.parse(stdout).streams[0].color_range).toBe('tv')
+          if (!main10 && hdr) expect(stream.color_range).toBe('tv')
+          if (main10 && source === 'pq') {
+            const sideData = Array.isArray(stream.side_data_list)
+              ? (stream.side_data_list as Record<string, unknown>[])
+              : []
+            expect(readHdr10Metadata(sideData)).toEqual(expectedPqHdr10)
+          }
         }
 
         if (hls) {
@@ -217,6 +386,31 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
             expected[0] === 'hevc' ? 'CODECS="hvc1.' : 'CODECS="avc1.',
           )
           if (source === 'hlg') expect(defaultPlaylist).toContain('VIDEO-RANGE=HLG')
+          if (source === 'pq' && expected[0] === 'hevc') {
+            expect(defaultPlaylist).toContain('VIDEO-RANGE=PQ')
+            const hlsBaseDir = path.posix.dirname(media.hls!.key)
+            const [initObj, segObj] = await Promise.all([
+              s3Service.getObject(bucket, path.posix.join(hlsBaseDir, '480p', 'init.mp4')),
+              s3Service.getObject(bucket, path.posix.join(hlsBaseDir, '480p', 'segment_000.m4s')),
+            ])
+            const hlsMediaFile = path.join(directory, 'hls-480p.mp4')
+            fs.writeFileSync(hlsMediaFile, Buffer.concat([initObj.buffer, segObj.buffer]))
+            const hlsStream = await probeVideoStream(hlsMediaFile)
+            /* eslint-disable @typescript-eslint/naming-convention -- FFprobe JSON field names. */
+            expect(hlsStream).toMatchObject({
+              codec_name: 'hevc',
+              codec_tag_string: 'hvc1',
+              pix_fmt: 'yuv420p10le',
+              color_primaries: 'bt2020',
+              color_transfer: 'smpte2084',
+              color_space: 'bt2020nc',
+            })
+            /* eslint-enable @typescript-eslint/naming-convention */
+            const hlsSideData = Array.isArray(hlsStream.side_data_list)
+              ? (hlsStream.side_data_list as Record<string, unknown>[])
+              : []
+            expect(readHdr10Metadata(hlsSideData)).toEqual(expectedPqHdr10)
+          }
           if (source === 'pq' && mode === 'h264_hevc') {
             const playlist = await assetService.getHlsMasterPlaylist({
               assetId: asset.id,
@@ -367,20 +561,17 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     expect(updatedAsset?.status).toBe(AssetStatus.processed)
 
     // Verify media info contains videoTranscodes, poster, sprite, and duration details
-    const mediaInfo = updatedAsset?.media as unknown as {
-      proxyType: string
-      duration: number
-      videoTranscodes: { key: string }[]
-      poster: unknown
-      sprite: unknown
-    }
+    const mediaInfo = updatedAsset?.media
+    assert.isDefined(mediaInfo)
+    assert.isNotNull(mediaInfo)
     expect(mediaInfo).toBeDefined()
     expect(mediaInfo.proxyType).toBe('video')
     expect(mediaInfo.duration).toBeCloseTo(1.0, 1)
     expect(mediaInfo.videoTranscodes).toBeDefined()
     expect(mediaInfo.videoTranscodes.length).toBeGreaterThan(0)
-    expect(mediaInfo.poster).toBeDefined()
-    expect(mediaInfo.sprite).toBeDefined()
+    assert.isDefined(mediaInfo.videoTranscodes[0].key)
+    assert.isDefined(mediaInfo.poster)
+    assert.isDefined(mediaInfo.sprite)
   }, 50000)
 
   it('should run transcodeMedia workflow for an audio asset successfully', async () => {
@@ -450,14 +641,14 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     })
     expect(updatedAsset?.status).toBe(AssetStatus.processed)
 
-    const mediaInfo = updatedAsset?.media as unknown as {
-      proxyType: string
-      videoTranscodes: { key: string }[]
-    }
+    const mediaInfo = updatedAsset?.media
+    assert.isDefined(mediaInfo)
+    assert.isNotNull(mediaInfo)
     expect(mediaInfo).toBeDefined()
     expect(mediaInfo.proxyType).toBe('audio')
     expect(mediaInfo.videoTranscodes).toBeDefined()
     expect(mediaInfo.videoTranscodes.length).toBeGreaterThan(0)
+    assert.isDefined(mediaInfo.videoTranscodes[0].key)
     // Audio proxy key should end with -audio-proxy.mp4
     expect(mediaInfo.videoTranscodes[0].key).toContain('-audio-proxy.mp4')
   }, 50000)
@@ -541,7 +732,7 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
 
     const mediaInfo = updatedAsset?.media as PrismaJson.MediaInfo
     expect(mediaInfo.isHls).toBe(true)
-    expect(mediaInfo.hls).toBeDefined()
+    assert.isDefined(mediaInfo.hls)
     expect(mediaInfo.hls?.key).toBe('projects/e2e/hls/master.m3u8')
     expect(mediaInfo.hls?.resolutions).toBeDefined()
     expect(mediaInfo.hls?.resolutions?.length).toBeGreaterThan(0)
@@ -705,18 +896,14 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     })
     expect(updatedAsset?.status).toBe(AssetStatus.processed)
 
-    const mediaInfo = updatedAsset?.media as unknown as {
-      proxyType: string
-      metadata: { videoStreamIndex: number }
-      poster: { key: string }
-      sprite: { key: string }
-      videoTranscodes: { key: string }[]
-    }
+    const mediaInfo = updatedAsset?.media
+    assert.isDefined(mediaInfo)
+    assert.isNotNull(mediaInfo)
     expect(mediaInfo.proxyType).toBe('video')
-    expect(mediaInfo.metadata.videoStreamIndex).toBe(0)
+    expect(mediaInfo.metadata?.videoStreamIndex).toBe(0)
 
     // Verify poster is Green (not Red attached pic)
-    expect(mediaInfo.poster?.key).toBeDefined()
+    assert.isDefined(mediaInfo.poster)
     const posterObj = await s3Service.getObject(
       'shumai-e2e-test-bucket-transcode',
       mediaInfo.poster.key,
@@ -728,6 +915,7 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
 
     // Verify MP4 proxy is Green
     expect(mediaInfo.videoTranscodes.length).toBeGreaterThan(0)
+    assert.isDefined(mediaInfo.videoTranscodes[0].key)
     const videoObj = await s3Service.getObject(
       'shumai-e2e-test-bucket-transcode',
       mediaInfo.videoTranscodes[0].key,
@@ -738,7 +926,7 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     expect(videoColor.b).toBeLessThan(50)
 
     // Verify sprite sheet exists
-    expect(mediaInfo.sprite?.key).toBeDefined()
+    assert.isDefined(mediaInfo.sprite)
     await s3Service.headObject('shumai-e2e-test-bucket-transcode', mediaInfo.sprite.key)
   }, 60000)
 
@@ -855,16 +1043,14 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     })
     expect(updatedAsset?.status).toBe(AssetStatus.processed)
 
-    const mediaInfo = updatedAsset?.media as unknown as {
-      proxyType: string
-      metadata: { videoStreamIndex: number }
-      poster: { key: string }
-      videoTranscodes: { key: string }[]
-    }
+    const mediaInfo = updatedAsset?.media
+    assert.isDefined(mediaInfo)
+    assert.isNotNull(mediaInfo)
     expect(mediaInfo.proxyType).toBe('video')
     // Stream 1 (Blue, 2000k) should be selected over Stream 0 (Red, 200k)
-    expect(mediaInfo.metadata.videoStreamIndex).toBe(1)
+    expect(mediaInfo.metadata?.videoStreamIndex).toBe(1)
 
+    assert.isDefined(mediaInfo.poster)
     const posterObj = await s3Service.getObject(
       'shumai-e2e-test-bucket-transcode',
       mediaInfo.poster.key,
@@ -874,6 +1060,7 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     expect(posterColor.r).toBeLessThan(50)
     expect(posterColor.g).toBeLessThan(50)
 
+    assert.isDefined(mediaInfo.videoTranscodes[0].key)
     const videoObj = await s3Service.getObject(
       'shumai-e2e-test-bucket-transcode',
       mediaInfo.videoTranscodes[0].key,
@@ -997,16 +1184,14 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     })
     expect(updatedAsset?.status).toBe(AssetStatus.processed)
 
-    const mediaInfo = updatedAsset?.media as unknown as {
-      proxyType: string
-      metadata: { videoStreamIndex: number }
-      poster: { key: string }
-      videoTranscodes: { key: string }[]
-    }
+    const mediaInfo = updatedAsset?.media
+    assert.isDefined(mediaInfo)
+    assert.isNotNull(mediaInfo)
     expect(mediaInfo.proxyType).toBe('video')
     // Stream 0 (Yellow, default: 1) should win over Stream 1 (Blue, 10x higher bitrate but default: 0)
-    expect(mediaInfo.metadata.videoStreamIndex).toBe(0)
+    expect(mediaInfo.metadata?.videoStreamIndex).toBe(0)
 
+    assert.isDefined(mediaInfo.poster)
     const posterObj = await s3Service.getObject(
       'shumai-e2e-test-bucket-transcode',
       mediaInfo.poster.key,
@@ -1016,6 +1201,7 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     expect(posterColor.g).toBeGreaterThan(100)
     expect(posterColor.b).toBeLessThan(50)
 
+    assert.isDefined(mediaInfo.videoTranscodes[0].key)
     const videoObj = await s3Service.getObject(
       'shumai-e2e-test-bucket-transcode',
       mediaInfo.videoTranscodes[0].key,
@@ -1115,16 +1301,14 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     })
     expect(updatedAsset?.status).toBe(AssetStatus.processed)
 
-    const mediaInfo = updatedAsset?.media as unknown as {
-      proxyType: string
-      poster?: unknown
-      sprite?: unknown
-      videoTranscodes: { key: string }[]
-    }
+    const mediaInfo = updatedAsset?.media
+    assert.isDefined(mediaInfo)
+    assert.isNotNull(mediaInfo)
     expect(mediaInfo.proxyType).toBe('audio')
     expect(mediaInfo.poster).toBeUndefined()
     expect(mediaInfo.sprite).toBeUndefined()
     expect(mediaInfo.videoTranscodes.length).toBeGreaterThan(0)
+    assert.isDefined(mediaInfo.videoTranscodes[0].key)
     expect(mediaInfo.videoTranscodes[0].key).toContain('-audio-proxy.mp4')
     await s3Service.headObject('shumai-e2e-test-bucket-transcode', mediaInfo.videoTranscodes[0].key)
   }, 60000)
@@ -1273,17 +1457,14 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     })
     expect(updatedAsset?.status).toBe(AssetStatus.processed)
 
-    const mediaInfo = updatedAsset?.media as unknown as {
-      proxyType: string
-      metadata: { videoStreamIndex: number }
-      poster: { key: string }
-      isHls: boolean
-      hls: { key: string; resolutions: { resolution: string }[] }
-    }
+    const mediaInfo = updatedAsset?.media
+    assert.isDefined(mediaInfo)
+    assert.isNotNull(mediaInfo)
     expect(mediaInfo.proxyType).toBe('video')
     // Stream 2 (Blue, 1500k) should be selected
-    expect(mediaInfo.metadata.videoStreamIndex).toBe(2)
+    expect(mediaInfo.metadata?.videoStreamIndex).toBe(2)
 
+    assert.isDefined(mediaInfo.poster)
     const posterObj = await s3Service.getObject(
       'shumai-e2e-test-bucket-transcode',
       mediaInfo.poster.key,
@@ -1294,6 +1475,7 @@ describe('Workflow E2E - transcodeVideoWorkflow', () => {
     expect(posterColor.g).toBeLessThan(50)
 
     expect(mediaInfo.isHls).toBe(true)
+    assert.isDefined(mediaInfo.hls)
     const masterObj = await s3Service.getObject(
       'shumai-e2e-test-bucket-transcode',
       mediaInfo.hls.key,

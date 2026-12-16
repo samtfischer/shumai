@@ -30,13 +30,7 @@ import { ScrollArea } from '@/ui/components/ui/scroll-area'
 import { usePermissions } from '@/ui/hooks/use-permissions'
 import { cn } from '@/ui/lib/utils'
 import { useDraggable, useDroppable } from '@dnd-kit/react'
-import type {
-  AssetInfo,
-  AssetInfoPaginatedList,
-  CollectionInfo,
-  ShareLinkInfo,
-  AncestorFolder,
-} from '@shumai/dtos'
+import type { AssetInfo, AssetInfoPaginatedList, ShareLinkInfo, AncestorFolder } from '@shumai/dtos'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMatch, useNavigate, useParams } from '@tanstack/react-router'
 import {
@@ -138,10 +132,7 @@ export function FolderTree({
         query: { first: '20', after: pageParam as string },
       })
       if (!res.ok) throw new Error(m.failed_fetch_share_links())
-      return (await res.json()) as unknown as {
-        data: ShareLinkInfo[]
-        pageInfo: { cursor?: string; total?: number }
-      }
+      return await res.json()
     },
     initialPageParam: '',
     getNextPageParam: (lastPage) => lastPage.pageInfo?.cursor || undefined,
@@ -161,10 +152,7 @@ export function FolderTree({
         query: { first: '20', after: pageParam as string },
       })
       if (!res.ok) throw new Error(m.failed_fetch_collections())
-      return (await res.json()) as unknown as {
-        data: CollectionInfo[]
-        pageInfo: { cursor?: string; total?: number }
-      }
+      return await res.json()
     },
     initialPageParam: '',
     getNextPageParam: (lastPage) => lastPage.pageInfo?.cursor || undefined,
@@ -1341,7 +1329,7 @@ function FolderTreeItem({
         },
       })
       if (!res.ok) throw new Error(m.failed_to_fetch_folder_children())
-      return (await res.json()) as unknown as AssetInfoPaginatedList
+      return await res.json()
     },
     initialPageParam: '',
     getNextPageParam: (lastPage) => {

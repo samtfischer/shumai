@@ -1,6 +1,6 @@
 {
   "name": "@shumai/transcode",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
@@ -9,6 +9,7 @@
     "@shumai/core": "workspace:*",
     "@shumai/db": "workspace:*",
     "@shumai/dtos": "workspace:*",
+    "@shumai/ffmpeg": "workspace:*",
     "@shumai/workflow-core": "workspace:*",
     "ulid": "3.0.2"
   }

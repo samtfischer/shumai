@@ -11,6 +11,7 @@ import {
   AbortMultipartUploadCommand,
 } from '@aws-sdk/client-s3'
 import {
+  bodyToWebReadableStream,
   buildContentDisposition,
   getPresignedUrlExpirySeconds,
   LocalStorageService,
@@ -30,7 +31,7 @@ vi.mock('@aws-sdk/client-s3', async (importOriginal) => {
   return {
     ...actual,
     S3Client: class {
-      constructor(params: unknown) {
+      constructor(readonly params: unknown) {
         s3ClientConstructorSpy(params)
       }
       send = s3SendSpy
@@ -42,6 +43,19 @@ vi.mock('@aws-sdk/s3-request-presigner', () => {
   return {
     getSignedUrl: vi.fn((client, command, options) => getSignedUrlSpy(client, command, options)),
   }
+})
+
+describe('bodyToWebReadableStream', () => {
+  it('rejects invalid storage bodies before starting a transfer', () => {
+    expect(() => bodyToWebReadableStream({ pipe: 42 })).toThrow('Unsupported storage body')
+  })
+  it('streams bytes from async iterables without an SDK transform', async () => {
+    async function* bytes() {
+      yield Buffer.from('one')
+      yield Buffer.from('two')
+    }
+    expect(await new Response(bodyToWebReadableStream(bytes())).text()).toBe('onetwo')
+  })
 })
 
 describe('S3Service implementations', () => {
@@ -1123,7 +1137,10 @@ describe('S3Service implementations', () => {
 
       vi.resetModules()
       const { s3Service } = await import('./s3')
-      expect(s3Service).toBeDefined()
+      await s3Service.presign('bucket', 'key', 'GET')
+      expect(getSignedUrlSpy.mock.lastCall?.[0]).toMatchObject({
+        params: { endpoint: 'http://localhost:3900' },
+      })
     })
   })
 

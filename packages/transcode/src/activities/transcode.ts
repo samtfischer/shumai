@@ -1,3 +1,5 @@
+import { runFfmpeg as executeFfmpeg } from '@shumai/ffmpeg'
+import { encodeOptions, logEncode, reusableHls } from './encoding'
 import { AssetStatus, prisma, WorkflowTaskType, WorkflowTaskStatus } from '@shumai/db'
 import { s3Service } from '@shumai/core/src/s3/s3'
 import {
@@ -31,8 +33,6 @@ import {
 import * as path from 'path'
 import * as fs from 'fs'
 import * as os from 'os'
-import { execFile } from 'child_process'
-import { promisify } from 'util'
 import { ulid } from 'ulid'
 import { logger } from '@shumai/core/src/logger'
 import {
@@ -44,19 +44,6 @@ import {
 } from '@shumai/workflow-core'
 
 export { ensureLocalMediaFile } from '@shumai/workflow-core'
-
-const baseExecFileAsync = promisify(execFile)
-const execFileAsync = ((cmd: string, ...rest: unknown[]) => {
-  const binaryMap: Record<string, string> = {
-    ffmpeg: '/opt/homebrew/bin/ffmpeg',
-    ffprobe: '/opt/homebrew/bin/ffprobe',
-    cwebp: '/opt/homebrew/bin/cwebp',
-  }
-  const mapped = binaryMap[cmd]
-  const resolved = mapped && fs.existsSync(mapped) ? mapped : cmd
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- forwarding variadic execFile overloads
-  return (baseExecFileAsync as any)(resolved, ...rest)
-}) as typeof baseExecFileAsync
 
 function getActivityCancellationSignal(taskId?: string): AbortSignal | undefined {
   return getLocalTaskAbortSignal(taskId)
@@ -361,6 +348,7 @@ export const getMediaInfoActivity = defineStep(async function getMediaInfoActivi
 })
 
 export interface VideoActivityParams {
+  assetId?: string
   taskId?: string
   assetKey: string
   filePath: string
@@ -382,9 +370,7 @@ export interface VideoActivityParams {
   audioStreamIndex?: number
 }
 
-export const transcodeVideoActivity = defineStep(async function transcodeVideoActivity(
-  params: VideoActivityParams,
-): Promise<PrismaJson.VideoTranscode> {
+async function encodeVideo(params: VideoActivityParams): Promise<PrismaJson.VideoTranscode> {
   const bucket = process.env.S3_BUCKET || 'shumai'
   const stem = stemFromKey(params.assetKey)
   const res = params.videoSpec.resolution || `${params.videoSpec.height}p`
@@ -427,6 +413,8 @@ export const transcodeVideoActivity = defineStep(async function transcodeVideoAc
       }
     }
 
+    signal?.throwIfAborted()
+    logEncode(params)
     await transcodeService.transcodeVideo({
       inputFile: params.filePath,
       outputFile,
@@ -452,10 +440,12 @@ export const transcodeVideoActivity = defineStep(async function transcodeVideoAc
       audioStreamIndex: params.audioStreamIndex,
     })
 
+    signal?.throwIfAborted()
     const encoded = isHevc ? await transcodeService.inspectMp4Proxy(outputFile) : undefined
     const stat = fs.statSync(outputFile)
     const stream = Bun.file(outputFile).stream()
     await ensureAssetNotPurging(params.assetKey)
+    signal?.throwIfAborted()
     await s3Service.putObject(bucket, key, stream, stat.size, 'video/mp4')
 
     return { ...params.videoSpec, key, ...encoded }
@@ -497,9 +487,16 @@ export const transcodeVideoActivity = defineStep(async function transcodeVideoAc
   } finally {
     if (fs.existsSync(outputFile)) fs.unlinkSync(outputFile)
   }
+}
+
+export const transcodeVideoActivity = defineStep(encodeVideo, {
+  ...encodeOptions,
+  name: 'transcodeVideoActivity',
 })
 
 export interface HlsActivityParams {
+  assetId?: string
+  previous?: PrismaJson.HlsInfo
   taskId: string
   assetKey: string
   filePath: string
@@ -525,9 +522,7 @@ export interface HlsActivityParams {
   audioStreamIndex?: number
 }
 
-export const transcodeHlsActivity = defineStep(async function transcodeHlsActivity(
-  params: HlsActivityParams,
-): Promise<PrismaJson.HlsInfo> {
+async function encodeHls(params: HlsActivityParams): Promise<PrismaJson.HlsInfo> {
   const bucket = process.env.S3_BUCKET || 'shumai'
   const assetDir = path.posix.dirname(params.assetKey)
   const isHevc = params.codec === 'hevc'
@@ -544,6 +539,10 @@ export const transcodeHlsActivity = defineStep(async function transcodeHlsActivi
     })
   }
 
+  const cached = await reusableHls(bucket, masterKey, params)
+  signal?.throwIfAborted()
+  if (cached) return cached
+  logEncode(params)
   await ensureLocalMediaFile(params.assetKey, params.filePath)
   const hlsTmpDir = path.join(path.dirname(params.filePath), `hls-${ulid()}`)
 
@@ -599,6 +598,7 @@ export const transcodeHlsActivity = defineStep(async function transcodeHlsActivi
         audioStreamIndex: params.audioStreamIndex,
       })
 
+      signal?.throwIfAborted()
       const encoded = await transcodeService.inspectMp4Proxy(path.join(ladderDir, 'init.mp4'))
       renditionSpecs.push({
         resolution: ladder,
@@ -622,6 +622,7 @@ export const transcodeHlsActivity = defineStep(async function transcodeHlsActivi
       await ensureAssetNotPurging(params.assetKey)
       const files = fs.readdirSync(ladderDir)
       for (const file of files) {
+        signal?.throwIfAborted()
         const localFilePath = path.join(ladderDir, file)
         const stat = fs.statSync(localFilePath)
         const s3Key = path.posix.join(hlsDirKey, ladder, file)
@@ -642,6 +643,7 @@ export const transcodeHlsActivity = defineStep(async function transcodeHlsActivi
     const masterContent = buildHlsMasterPlaylist(renditionSpecs)
     const masterBuffer = Buffer.from(masterContent, 'utf-8')
     await ensureAssetNotPurging(params.assetKey)
+    signal?.throwIfAborted()
     await s3Service.putObject(
       bucket,
       masterKey,
@@ -699,6 +701,11 @@ export const transcodeHlsActivity = defineStep(async function transcodeHlsActivi
       }
     }
   }
+}
+
+export const transcodeHlsActivity = defineStep(encodeHls, {
+  ...encodeOptions,
+  name: 'transcodeHlsActivity',
 })
 
 export interface AudioActivityParams {
@@ -1188,8 +1195,7 @@ export const updateAssetMediaActivity = defineStep(async function updateAssetMed
       id: params.assetId,
       status: { not: AssetStatus.pending_purge },
     },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    data: { media: params.mediaInfo as any, hasJpegPreview: false },
+    data: { media: params.mediaInfo, hasJpegPreview: false },
   })
   if (count === 0) {
     logger.info(
@@ -1655,8 +1661,7 @@ export const transcodeVideoChunkActivity = defineStep(async function transcodeVi
     })
   }
 
-  const runFfmpeg = (args: string[]) =>
-    signal ? execFileAsync('ffmpeg', args, { signal }) : execFileAsync('ffmpeg', args)
+  const runFfmpeg = (args: string[]) => executeFfmpeg(args, signal ? { signal } : undefined)
 
   const isAbortError = (err: unknown): boolean => {
     const { code, message } = getErrorDetails(err)

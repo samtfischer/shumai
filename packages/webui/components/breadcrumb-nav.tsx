@@ -602,8 +602,8 @@ export function BreadcrumbNav({
               </button>
             )}
             <Link
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              to={`/teams/${teamId}` as any}
+              to="/teams/$teamId"
+              params={{ teamId }}
               className="truncate rounded px-2 py-1 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground text-muted-foreground"
             >
               {m.all_projects()}
@@ -616,8 +616,7 @@ export function BreadcrumbNav({
         {hasTerminal || ancestorFolders.length > 0 ? (
           mobileProjectItem.path ? (
             <Link
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              to={mobileProjectItem.path as any}
+              to={mobileProjectItem.path}
               className="min-w-0 max-w-[45%] md:max-w-none truncate rounded px-1.5 md:px-2 py-1 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground shrink"
             >
               {mobileProjectItem.name}
@@ -653,11 +652,7 @@ export function BreadcrumbNav({
                 {mobileMiddleItems.map((item, idx) => (
                   <DropdownMenuItem key={idx} asChild>
                     {item.path ? (
-                      <Link
-                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                        to={item.path as any}
-                        className="cursor-pointer"
-                      >
+                      <Link to={item.path} className="cursor-pointer">
                         {item.name}
                       </Link>
                     ) : (
@@ -687,8 +682,7 @@ export function BreadcrumbNav({
                 <span className="text-muted-foreground">/</span>
                 {path ? (
                   <Link
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    to={path as any}
+                    to={path}
                     className="truncate rounded px-2 py-1 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground text-foreground"
                   >
                     {folder.name}

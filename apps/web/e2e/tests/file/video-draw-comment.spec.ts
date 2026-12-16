@@ -1,3 +1,4 @@
+import { seekToCommentTime, drawAnnotation, expectAnnotation } from '../../helpers/media'
 import { expect, test } from '../../fixtures'
 
 test.use({ fileOptions: { mediaType: 'video' } })
@@ -22,36 +23,9 @@ test('upload a video file, create a comment with draw at a non-zero timestamp', 
 
   await page.goto(`/projects/${projectId}/files/${fileId}`)
 
-  // Wait for video element to be visible
-  const video = page.locator('video').first()
-  await expect(video).toBeVisible({ timeout: 30_000 })
+  await seekToCommentTime(page.locator('video').first())
 
-  // Seek video to non-zero timestamp (e.g. 1 second)
-  await page.evaluate(() => {
-    const v = document.querySelector('video')
-    if (v) v.currentTime = 1
-  })
-  await page.waitForTimeout(500)
-
-  // Toggle drawing mode
-  const drawToggleBtn = page.getByTitle('Toggle Annotation')
-  await expect(drawToggleBtn).toBeVisible()
-  await drawToggleBtn.click()
-
-  // Perform drawing gesture on canvas overlay
-  const canvas = page.locator('.konvajs-content canvas').first()
-  await expect(canvas).toBeVisible()
-  const box = await canvas.boundingBox()
-  if (box) {
-    const startX = box.x + box.width * 0.3
-    const startY = box.y + box.height * 0.3
-    const endX = box.x + box.width * 0.6
-    const endY = box.y + box.height * 0.6
-    await page.mouse.move(startX, startY)
-    await page.mouse.down()
-    await page.mouse.move(endX, endY, { steps: 5 })
-    await page.mouse.up()
-  }
+  await drawAnnotation(page)
 
   // Type comment text and send
   const input = page.locator('[contenteditable="true"]').first()
@@ -69,7 +43,7 @@ test('upload a video file, create a comment with draw at a non-zero timestamp', 
         where: { assetId: fileId, message: commentText },
       })
     })
-    .not.toBeNull()
+    .toMatchObject({ annotation: expect.arrayContaining([expect.anything()]) })
 
   // Reload page
   await page.reload()
@@ -89,7 +63,7 @@ test('upload a video file, create a comment with draw at a non-zero timestamp', 
     })
     .toBeGreaterThan(0)
 
-  await expect(page.locator('.konvajs-content canvas').first()).toBeVisible()
+  await expectAnnotation(page.locator('.konvajs-content canvas'))
 })
 
 test('open a clustered comment outside the first page and remember timecode sorting', async ({
@@ -182,19 +156,7 @@ test('open a clustered comment outside the first page and remember timecode sort
     .toBeCloseTo(0.5, 1)
 
   const canvases = page.getByTestId('video-area').locator('.konvajs-content canvas')
-  await expect
-    .poll(() =>
-      canvases.evaluateAll((elements) =>
-        elements.some((element) => {
-          if (!(element instanceof HTMLCanvasElement)) return false
-          const pixels = element
-            .getContext('2d')
-            ?.getImageData(0, 0, element.width, element.height).data
-          return pixels?.some((value, index) => index % 4 === 3 && value > 0) ?? false
-        }),
-      ),
-    )
-    .toBe(true)
+  await expectAnnotation(canvases)
 
   const dateSort = page.getByRole('button', { name: /Sort by Date created/ })
   await dateSort.click()
@@ -210,4 +172,32 @@ test('open a clustered comment outside the first page and remember timecode sort
   await page.reload()
   await expect(page.getByRole('button', { name: /Sort by Timecode/ })).toBeVisible()
   await expect(firstComment).toHaveAttribute('data-comment-id', start.id)
+})
+
+test('plays a completed review copy after a later encode fails', async ({ file, prisma }) => {
+  const { page, projectId, fileId } = file
+  await expect
+    .poll(async () => (await prisma.asset.findUniqueOrThrow({ where: { id: fileId } })).status, {
+      timeout: 60_000,
+    })
+    .toBe('processed')
+  const { media } = await prisma.asset.findUniqueOrThrow({ where: { id: fileId } })
+  if (!media?.videoTranscodes.length) throw new Error('Expected a playable proxy')
+  await prisma.asset.update({
+    where: { id: fileId },
+    data: { status: 'failed', media: { ...media, error: 'HEVC encode timed out' } },
+  })
+  await page.goto(`/projects/${projectId}/files/${fileId}`)
+  const video = page.locator('video').first()
+  await expect(video).toBeVisible()
+  await page.reload()
+  await expect(video).toBeVisible()
+  await video.evaluate(async (element: HTMLVideoElement) => {
+    element.muted = true
+    await element.play()
+  })
+  await expect
+    .poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime))
+    .toBeGreaterThan(0)
+  await expect(page.getByTestId('video-viewer-failed-state')).toHaveCount(0)
 })
