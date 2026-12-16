@@ -27,6 +27,7 @@ import { TurntableSettingsCard } from '@/ui/components/settings/TurntableSetting
 import { EmbeddingServerSettingsCard } from '@/ui/components/settings/EmbeddingServerSettingsCard'
 import { GotenbergSettingsCard } from '@/ui/components/settings/GotenbergSettingsCard'
 import { StorageSettings } from '@/ui/components/settings/StorageSettings'
+import { CustomFeaturesSettings } from '@/ui/components/settings/CustomFeaturesSettings'
 import {
   Card,
   CardAction,
@@ -43,6 +44,7 @@ import {
   Bot,
   Cpu,
   Film,
+  GitBranch,
   Loader2,
   Mail,
   Puzzle,
@@ -89,6 +91,7 @@ type SettingsTab =
   | 'runners'
   | 'notifications'
   | 'developer'
+  | 'customizations'
 
 const VALID_SETTINGS_TABS: readonly SettingsTab[] = [
   'general',
@@ -106,6 +109,7 @@ const VALID_SETTINGS_TABS: readonly SettingsTab[] = [
   'runners',
   'notifications',
   'developer',
+  'customizations',
 ]
 
 const ALL_VIDEO_LADDERS: VideoResolutionLadder[] = ['480p', '720p', '1080p', '1440p', '2160p']
@@ -614,6 +618,22 @@ export function TeamSettingsPage() {
               )}
             </button>
 
+            <button
+              onClick={() => handleTabChange('customizations')}
+              className={cn(
+                'flex shrink-0 items-center gap-2 min-h-11 px-3.5 text-sm font-medium whitespace-nowrap rounded-lg transition-all md:w-full md:gap-3 md:min-h-0 md:px-4 md:py-3',
+                activeTab === 'customizations'
+                  ? 'bg-sidebar-accent text-sidebar-accent-foreground ring-1 ring-sidebar-border'
+                  : 'text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+              )}
+            >
+              <GitBranch className="w-5 h-5" />
+              Custom Features
+              {activeTab === 'customizations' && (
+                <div className="hidden md:block ml-auto w-1.5 h-1.5 rounded-full bg-sidebar-primary" />
+              )}
+            </button>
+
             {/* Team Settings */}
             {me?.role === 'owner' && (
               <>
@@ -847,6 +867,7 @@ export function TeamSettingsPage() {
                   {activeTab === 'runners' && m.agent_runners_settings()}
                   {activeTab === 'notifications' && m.notification_settings()}
                   {activeTab === 'developer' && m.developer_settings()}
+                  {activeTab === 'customizations' && 'Custom Features'}
                 </h2>
                 <p className="text-sm text-muted-foreground mt-1">
                   {activeTab === 'general' && m.general_settings_description()}
@@ -864,6 +885,8 @@ export function TeamSettingsPage() {
                   {activeTab === 'runners' && m.runners_description()}
                   {activeTab === 'notifications' && m.notifications_description()}
                   {activeTab === 'developer' && m.developer_description()}
+                  {activeTab === 'customizations' &&
+                    'Track custom fork features against upstream Shumai releases'}
                 </p>
               </div>
             </div>
@@ -1323,6 +1346,8 @@ export function TeamSettingsPage() {
               )}
 
               {activeTab === 'storage' && <StorageSettings teamId={teamId} />}
+
+              {activeTab === 'customizations' && <CustomFeaturesSettings />}
             </div>
           </div>
         </main>

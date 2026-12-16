@@ -1,3 +1,4 @@
+import * as path from 'node:path'
 import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { uploadService } from '@shumai/core/src/upload/upload'
@@ -15,6 +16,11 @@ import { auditLogService } from '@shumai/core/src/auditLog/auditLog'
 import { assetService } from '@shumai/core/src/asset/asset'
 import { NotificationType } from '@shumai/db'
 import { getStorageBackend, s3Service, verifyLocalUrlSignature } from '@shumai/core/src/s3/s3'
+import {
+  getClientIpFromHeaders,
+  liveActivityTracker,
+  wrapReadableStreamWithTracker,
+} from '@shumai/core/src/live-activity/live-activity-tracker'
 import type { Prisma } from '@shumai/db'
 
 type User = Prisma.UserGetPayload<Record<string, never>>
@@ -36,20 +42,54 @@ export const localUploadRoute = new Hono().put(
     const contentType = c.req.header('Content-Type')
     let finalContentType = contentType
     const contentLength = parseInt(c.req.header('Content-Length') || '0', 10)
+    const handle = liveActivityTracker.startTransfer({
+      kind: 'upload',
+      direction: 'inbound',
+      label: path.posix.basename(key) || key,
+      detail: contentType?.split(';')[0] || 'Direct upload',
+      storageKey: key,
+      clientIp: getClientIpFromHeaders(c.req.raw.headers),
+      totalBytes: contentLength > 0 ? contentLength : null,
+    })
 
-    if (contentType?.includes('multipart/form-data')) {
-      const body = await c.req.parseBody()
-      const file = body['file'] as File
-      if (!file) {
-        return c.text('No file uploaded', 400)
+    try {
+      if (contentType?.includes('multipart/form-data')) {
+        const body = await c.req.parseBody()
+        const file = body['file'] as File
+        if (!file) {
+          handle.finish('failed', 'No file uploaded')
+          return c.text('No file uploaded', 400)
+        }
+        finalContentType = file.type || 'application/octet-stream'
+        handle.setMetadata({
+          label: file.name || path.posix.basename(key) || key,
+          detail: finalContentType,
+          totalBytes: file.size > 0 ? file.size : null,
+        })
+        if (typeof file.stream === 'function') {
+          const tracked = wrapReadableStreamWithTracker(
+            file.stream() as unknown as ReadableStream<Uint8Array>,
+            handle,
+          )
+          await s3Service.putObject(bucket, key, tracked, file.size, finalContentType)
+        } else {
+          const buf = Buffer.from(await file.arrayBuffer())
+          handle.recordBytes(buf.byteLength)
+          await s3Service.putObject(bucket, key, buf, file.size, finalContentType)
+          handle.finish('completed')
+        }
+      } else if (c.req.raw.body) {
+        const tracked = wrapReadableStreamWithTracker(c.req.raw.body, handle)
+        await s3Service.putObject(bucket, key, tracked, contentLength, finalContentType)
+      } else {
+        const body = await c.req.arrayBuffer()
+        handle.recordBytes(body.byteLength)
+        await s3Service.putObject(bucket, key, body, contentLength, finalContentType)
+        handle.finish('completed')
       }
-      finalContentType = file.type || 'application/octet-stream'
-      const payload =
-        typeof file.stream === 'function' ? file.stream() : Buffer.from(await file.arrayBuffer())
-      await s3Service.putObject(bucket, key, payload, file.size, finalContentType)
-    } else {
-      const body = c.req.raw.body ?? (await c.req.arrayBuffer())
-      await s3Service.putObject(bucket, key, body, contentLength, finalContentType)
+    } catch (err) {
+      handle.finish('failed', err instanceof Error ? err.message : 'Upload failed')
+      throw err
     }
 
     return c.json({ success: true })

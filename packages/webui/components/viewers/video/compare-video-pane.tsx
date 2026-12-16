@@ -14,7 +14,6 @@ import { calculateFrameCenterTime, resolveTotalFrames } from './utils'
 import { clampFrame as clampFrameUtil } from '../../compare/compare-utils'
 import type { ComparePaneHandle, DisplayTranscode, PaneReportedState } from '../../compare/types'
 import { getVideoResolutionLabel } from '@/ui/lib/media'
-import { m } from '@/ui/paraglide/messages.js'
 import { hasHdrVideoDisplay, useVideoProxyPlayback } from './use-video-proxy-playback'
 import { HevcPlaybackUnavailable } from './hevc-playback-unavailable'
 

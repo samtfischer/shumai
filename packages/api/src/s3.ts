@@ -1,10 +1,16 @@
-import { basename, extname } from 'node:path'
+import { basename, extname, posix } from 'node:path'
 import { Hono } from 'hono'
 import {
   buildContentDisposition,
   getStorageBackend,
   verifyLocalGetUrlSignature,
 } from '@shumai/core/src/s3/s3'
+import {
+  getClientIpFromHeaders,
+  liveActivityTracker,
+  wrapReadableStreamWithTracker,
+} from '@shumai/core/src/live-activity/live-activity-tracker'
+import type { LiveActivityKind } from '@shumai/dtos'
 import { serveStatic } from 'hono/bun'
 
 // Only serve formats used by preview and media clients inline on the app origin.
@@ -33,6 +39,29 @@ const inlineFileTypes = new Map([
   ['.webp', 'image/webp'],
 ])
 
+const STREAM_EXTENSION_RE = /\.(mp4|mov|webm|mkv|m4v|m3u8|ts|m4s|mp3|wav|aac|flac|ogg)$/i
+
+function classifyLocalGetKind(
+  key: string,
+  isDownload: boolean,
+  contentType: string | null,
+  hasRange: boolean,
+): LiveActivityKind {
+  if (isDownload) return 'download'
+  if (
+    STREAM_EXTENSION_RE.test(key) ||
+    key.includes('/hls/') ||
+    (contentType &&
+      (contentType.startsWith('video/') ||
+        contentType.startsWith('audio/') ||
+        contentType.includes('mpegurl'))) ||
+    hasRange
+  ) {
+    return 'stream'
+  }
+  return 'transfer'
+}
+
 const route = new Hono()
   .use('*', async (c, next) => {
     if (getStorageBackend() !== 'local') {
@@ -58,7 +87,45 @@ const route = new Hono()
         return c.json({ error: 'Forbidden: invalid or expired signature' }, 403)
       }
 
-      return next()
+      await next()
+
+      if (c.req.method === 'HEAD' || !c.res || c.res.status < 200 || c.res.status >= 300 || !c.res.body) {
+        return
+      }
+
+      const isDownload = c.req.query('download') === '1'
+      const filename = c.req.query('filename')
+      const contentType = c.res.headers.get('content-type')
+      const rangeHeader = c.req.header('range')
+      const contentLengthHeader = c.res.headers.get('content-length')
+      const totalBytes = contentLengthHeader ? Number(contentLengthHeader) : null
+      const kind = classifyLocalGetKind(key, isDownload, contentType, Boolean(rangeHeader))
+      const detailParts: string[] = []
+      if (key.includes('/hls/') || key.endsWith('.m3u8') || key.endsWith('.ts') || key.endsWith('.m4s')) {
+        detailParts.push('HLS')
+      } else if (contentType) {
+        detailParts.push(contentType.split(';')[0] ?? contentType)
+      }
+      if (rangeHeader) {
+        detailParts.push(rangeHeader)
+      }
+
+      const handle = liveActivityTracker.startTransfer({
+        kind,
+        direction: 'outbound',
+        label: filename || posix.basename(key) || key,
+        detail: detailParts.length > 0 ? detailParts.join(' · ') : null,
+        storageKey: key,
+        clientIp: getClientIpFromHeaders(c.req.raw.headers),
+        totalBytes: totalBytes && Number.isFinite(totalBytes) ? totalBytes : null,
+      })
+
+      const trackedBody = wrapReadableStreamWithTracker(c.res.body, handle)
+      c.res = new Response(trackedBody, {
+        status: c.res.status,
+        statusText: c.res.statusText,
+        headers: c.res.headers,
+      })
     },
     serveStatic({
       root: './data',

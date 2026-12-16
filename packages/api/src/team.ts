@@ -29,6 +29,7 @@ import type { ApiTokenResponse, CreateApiTokenResponse } from '@shumai/dtos'
 import { apiTokenService } from '@shumai/core/src/user/api-token'
 import { aiUsageService } from '@shumai/core/src/ai-usage/ai-usage'
 import { auditLogService } from '@shumai/core/src/auditLog/auditLog'
+import { liveActivityService } from '@shumai/core/src/live-activity/live-activity'
 import { workflowTaskService } from '@shumai/core/src/workflowTask/workflowTask'
 import { turntableService } from '@shumai/core/src/turntable/turntable'
 import { gotenbergService } from '@shumai/core/src/gotenberg/gotenberg'
@@ -650,6 +651,20 @@ const route = new Hono<{ Variables: { user: User } }>()
     })
 
     return c.json(result)
+  })
+  .get('/teams/:teamId/live-activity', async (c) => {
+    const user = c.get('user')
+    const teamId = c.req.param('teamId')
+
+    await authzService.hasPermission({
+      user,
+      permission: Permission.Admin,
+      type: ResourceType.Team,
+      id: teamId,
+    })
+
+    const snapshot = await liveActivityService.getSnapshot(teamId)
+    return c.json(snapshot)
   })
 
 export default route

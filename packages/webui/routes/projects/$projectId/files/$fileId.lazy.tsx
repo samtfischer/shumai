@@ -923,16 +923,6 @@ function FileViewPage() {
                   setWidthPercent={setTranscriptWidthPercent}
                 />
               )}
-              <div className={transcript?.panel ? 'hidden' : 'contents'}>
-                <FileViewerLeftSidebar
-                  projectId={projectId}
-                  currentAssetId={activeFileId}
-                  parentFolderId={parentFolderId}
-                  initialFiles={carouselState.files}
-                  initialNextCursor={carouselState.nextCursor}
-                  isLoading={isCarouselLoading}
-                />
-              </div>
             </FileViewer>
           )}
         </div>

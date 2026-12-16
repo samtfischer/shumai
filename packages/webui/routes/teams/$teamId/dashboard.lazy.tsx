@@ -8,6 +8,7 @@ import { AiUsageDashboard } from '@/ui/components/dashboard/AiUsageDashboard'
 import { AgentSessionsDashboard } from '@/ui/components/dashboard/AgentSessionsDashboard'
 import { QuotaUsageDashboard } from '@/ui/components/dashboard/QuotaUsageDashboard'
 import { AuditLogsDashboard } from '@/ui/components/dashboard/AuditLogsDashboard'
+import { LiveActivityDashboard } from '@/ui/components/dashboard/LiveActivityDashboard'
 import { WorkflowTasksDashboard } from '@/ui/components/dashboard/WorkflowTasksDashboard'
 import {
   Activity,
@@ -15,15 +16,22 @@ import {
   Gauge,
   Loader2,
   MessagesSquare,
+  Radio,
   ShieldAlert,
   Workflow,
 } from 'lucide-react'
 
-type DashboardTab = 'audit-logs' | 'workflow-tasks' | 'ai-usage' | 'ai-sessions' | 'quotas'
+type DashboardTab =
+  | 'live-activity'
+  | 'audit-logs'
+  | 'workflow-tasks'
+  | 'ai-usage'
+  | 'ai-sessions'
+  | 'quotas'
 
 function TeamDashboardPage() {
   const { teamId } = Route.useParams()
-  const [activeTab, setActiveTab] = useState<DashboardTab>('audit-logs')
+  const [activeTab, setActiveTab] = useState<DashboardTab>('live-activity')
 
   const { data: me, isLoading: isMeLoading } = useQuery({
     queryKey: ['teams', teamId, 'me'],
@@ -69,6 +77,22 @@ function TeamDashboardPage() {
             <div className="hidden md:block mt-4 mb-2 px-4 text-xs font-semibold text-sidebar-foreground/60 uppercase tracking-wider pt-4 border-t border-sidebar-border">
               {m.team_category()}
             </div>
+
+            <button
+              onClick={() => setActiveTab('live-activity')}
+              className={cn(
+                'w-full flex items-center gap-3 px-4 py-3 text-sm font-medium rounded-lg transition-all',
+                activeTab === 'live-activity'
+                  ? 'bg-sidebar-accent text-sidebar-accent-foreground ring-1 ring-sidebar-border'
+                  : 'text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+              )}
+            >
+              <Radio className="w-5 h-5" />
+              {m.live_activity()}
+              {activeTab === 'live-activity' && (
+                <div className="ml-auto w-1.5 h-1.5 rounded-full bg-sidebar-primary" />
+              )}
+            </button>
 
             <button
               onClick={() => setActiveTab('audit-logs')}
@@ -160,6 +184,7 @@ function TeamDashboardPage() {
         {/* Main Content Area */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-8">
           <div className="max-w-6xl mx-auto space-y-8">
+            {activeTab === 'live-activity' && <LiveActivityDashboard teamId={teamId} />}
             {activeTab === 'audit-logs' && <AuditLogsDashboard teamId={teamId} />}
             {activeTab === 'workflow-tasks' && <WorkflowTasksDashboard teamId={teamId} />}
             {activeTab === 'ai-usage' && <AiUsageDashboard teamId={teamId} />}

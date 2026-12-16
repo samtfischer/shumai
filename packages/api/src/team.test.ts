@@ -77,6 +77,12 @@ vi.mock('@shumai/core/src/workflowTask/workflowTask', () => ({
   },
 }))
 
+vi.mock('@shumai/core/src/live-activity/live-activity', () => ({
+  liveActivityService: {
+    getSnapshot: vi.fn(),
+  },
+}))
+
 vi.mock('@shumai/core/src/runner', () => ({
   runnerService: {
     listRunners: vi.fn(),
@@ -1210,6 +1216,43 @@ describe('team api', () => {
       const data = await res.json()
       expect(data.ok).toBe(true)
       expect(data.version).toBe('8.3.0')
+    })
+  })
+
+  describe('Live Activity endpoint', () => {
+    it('GET /teams/:teamId/live-activity requires Admin permission and returns snapshot', async () => {
+      const { liveActivityService } = await import('@shumai/core/src/live-activity/live-activity')
+      vi.mocked(liveActivityService.getSnapshot).mockResolvedValue({
+        timestamp: '2026-12-01T17:00:00.000Z',
+        summary: {
+          activeStreams: 1,
+          activeUploads: 0,
+          activeDownloads: 0,
+          activeTranscodes: 0,
+          activeTransfers: 0,
+          inboundBytesPerSec: 0,
+          outboundBytesPerSec: 1024,
+          totalActiveBytesPerSec: 1024,
+          systemNetRxBytesPerSec: null,
+          systemNetTxBytesPerSec: null,
+          systemNetInterface: null,
+        },
+        active: [],
+        recent: [],
+      })
+
+      const res = await app.request('/teams/t1/live-activity')
+      expect(res.status).toBe(200)
+      const data = await res.json()
+      expect(data.summary.activeStreams).toBe(1)
+      expect(authzService.hasPermission).toHaveBeenCalledWith(
+        expect.objectContaining({
+          permission: Permission.Admin,
+          type: ResourceType.Team,
+          id: 't1',
+        }),
+      )
+      expect(liveActivityService.getSnapshot).toHaveBeenCalledWith('t1')
     })
   })
 })
