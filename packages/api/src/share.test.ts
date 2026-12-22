@@ -1550,6 +1550,7 @@ describe('Share API', () => {
         name: 'Client Review',
         isDisabled: false,
         allowDownload: true,
+        latestVersionOnly: false,
         isExpired: false,
         views: 0,
         lastViewedAt: null,
