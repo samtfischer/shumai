@@ -8,5 +8,8 @@ while [ ! -d "/Volumes/shumai_pool" ]; do
 done
 
 cd "$HOME/shumai-worker"
+set -a
+source "$HOME/shumai-worker/.env"
+set +a
 
-exec /opt/homebrew/bin/bun run apps/transcode/src/index.ts
+exec "$HOME/.local/bin/shumai-transcode"
