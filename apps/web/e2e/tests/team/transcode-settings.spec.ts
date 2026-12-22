@@ -7,6 +7,7 @@ test('owner can select and save the 10-bit proxy mode using the cards', async ({
   await expect(page.getByRole('main').getByRole('heading', { level: 3 })).toHaveText([
     'MP4 Transcoding',
     '10-bit video proxies',
+    'Proxy quality',
     'HLS Streaming',
     'Hardware Acceleration',
     'FFmpeg Threads',
@@ -81,4 +82,110 @@ test('owner can select and save the 10-bit proxy mode using the cards', async ({
         (await borderWidth('H.264 + HEVC Main10')) - (await borderWidth('HEVC Main10 only')),
     )
     .toBeGreaterThan(0)
+})
+
+test('owner can change and persist proxy quality', async ({ owner }) => {
+  const { page, teamId } = owner
+  await page.goto(`/teams/${teamId}/settings#transcode`)
+  const quality = page.getByRole('radiogroup', { name: 'Proxy quality' })
+  await expect(quality.getByRole('radio')).toHaveCount(3)
+  await expect(quality.getByRole('radio', { name: 'Balanced' })).toBeChecked()
+  await expect(page.getByText('Encoding speed', { exact: true })).toHaveCount(0)
+  const saved = page.waitForResponse((response) => {
+    const req = response.request()
+    return (
+      req.method() === 'PATCH' &&
+      response.url().endsWith('/settings') &&
+      req.postDataJSON().key === 'transcode.profile' &&
+      req.postDataJSON().value.quality === 'high'
+    )
+  })
+  await quality.getByText('Compact', { exact: true }).click()
+  await quality.getByText('High', { exact: true }).click()
+  const response = await saved
+  expect(response.ok()).toBe(true)
+  expect(response.request().postDataJSON().value).toEqual({ quality: 'high' })
+  await page.reload()
+  await expect(quality.getByRole('radio', { name: 'High' })).toBeChecked()
+})
+
+test('owner can save hardware acceleration independently for each codec', async ({ owner }) => {
+  const { page, teamId } = owner
+  await page.goto(`/teams/${teamId}/settings#transcode`)
+  const avc = page.getByRole('group', { name: 'H.264 (AVC)' })
+  const hevc = page.getByRole('group', { name: 'H.265 (HEVC)' })
+  const save = async (codec: typeof avc, name: string) => {
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/teams/${teamId}/settings`) &&
+        response.request().method() === 'PATCH',
+    )
+    const radio = codec.getByRole('radio', { name })
+    await codec.getByText(name, { exact: true }).click()
+    expect((await saved).ok()).toBe(true)
+    await expect(radio).toBeChecked()
+  }
+  const disabled = 'Disabled (Software)'
+  const auto = 'Auto Detect'
+  await expect(avc.getByRole('radio', { name: disabled })).toBeChecked()
+  await expect(hevc.getByRole('radio', { name: disabled })).toBeChecked()
+
+  await save(hevc, auto)
+  await page.reload()
+  await expect(hevc.getByRole('radio', { name: auto })).toBeChecked()
+  await expect(avc.getByRole('radio', { name: disabled })).toBeChecked()
+
+  await save(avc, auto)
+  await save(hevc, disabled)
+  await page.reload()
+  await expect(avc.getByRole('radio', { name: auto })).toBeChecked()
+  await expect(hevc.getByRole('radio', { name: disabled })).toBeChecked()
+})
+
+test('owner can reverse a pending acceleration change without losing the other codec', async ({
+  owner,
+}) => {
+  const { page, teamId } = owner
+  await page.goto(`/teams/${teamId}/settings#transcode`)
+  const avcGroup = page.getByRole('group', { name: 'H.264 (AVC)' })
+  const avc = avcGroup.getByRole('radio', { name: 'Auto Detect' })
+  const hevc = page.getByRole('group', { name: 'H.265 (HEVC)' })
+  const auto = hevc.getByRole('radio', { name: 'Auto Detect' })
+  const off = hevc.getByRole('radio', { name: 'Disabled (Software)' })
+  await expect(off).toBeChecked()
+  const firstSave = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  await page.route(`**/api/teams/${teamId}/settings`, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      started.resolve()
+      await firstSave.promise
+    }
+    await route.continue()
+  })
+  try {
+    await hevc.getByText('Auto Detect').click()
+    await started.promise
+    await avcGroup.getByText('Auto Detect').click()
+    await expect(auto).toBeChecked()
+    await auto.press('ArrowLeft')
+    await expect(off).toBeFocused()
+    await expect(off).toBeChecked()
+    await expect(avc).toBeChecked()
+    const saved = page.waitForResponse((response) => {
+      const req = response.request()
+      return (
+        req.method() === 'PATCH' &&
+        response.url().endsWith('/settings') &&
+        req.postDataJSON().key === 'transcode.hevcHardwareAcceleration' &&
+        req.postDataJSON().value === 'off'
+      )
+    })
+    firstSave.resolve()
+    expect((await saved).ok()).toBe(true)
+  } finally {
+    firstSave.resolve()
+  }
+  await page.reload()
+  await expect(avc).toBeChecked()
+  await expect(off).toBeChecked()
 })

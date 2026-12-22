@@ -3,7 +3,8 @@ import {
   VideoTranscodeStrategy,
   VideoResolutionLadder,
   DEFAULT_VIDEO_RESOLUTIONS,
-  HardwareAcceleration,
+  DEFAULT_PROXY_PROFILE,
+  getHardwareAcceleration,
   UpdateTeamSettingsRequest,
   TeamSettingsResponse,
   HlsResolutionLadder,
@@ -12,6 +13,7 @@ import {
 import { Switch } from '@/ui/components/ui/switch'
 import { Checkbox } from '@/ui/components/ui/checkbox'
 import { client } from '@/ui/api/client'
+import { ProxyProfileCard } from '@/ui/components/settings/ProxyProfileCard'
 import { AgentsSettings } from '@/ui/components/settings/AgentsSettings'
 import { ProvidersSettings } from '@/ui/components/settings/ProvidersSettings'
 import { RunnerSettings } from '@/ui/components/settings/RunnerSettings'
@@ -272,7 +274,7 @@ export function TeamSettingsPage() {
   const currentLocale = getStringMetadata('locale') || getLocale()
 
   const handleLanguageChange = async (newLocale: string) => {
-    if (newLocale === 'en' || newLocale === 'zh' || newLocale === 'ko') {
+    if (newLocale === 'en' || newLocale === 'zh' || newLocale === 'ko' || newLocale === 'pt-BR') {
       try {
         await setMetadata(teamId, 'locale', newLocale)
         setLocale(newLocale)
@@ -428,6 +430,7 @@ export function TeamSettingsPage() {
   }
 
   const settingsMutationOptions = {
+    scope: { id: `team-settings:${teamId}` },
     mutationFn: async (data: { teamId: string; data: UpdateTeamSettingsRequest }) => {
       const res = await client.api.teams[':teamId'].settings.$patch({
         param: { teamId: data.teamId },
@@ -447,14 +450,24 @@ export function TeamSettingsPage() {
     },
   }
   const { mutate: updateSettings } = useMutation(settingsMutationOptions)
+  const accelerationMutations = {
+    h264: useMutation(settingsMutationOptions),
+    hevc: useMutation(settingsMutationOptions),
+  }
   const {
     mutate: updateVideoProxyMode,
     variables: pendingVideoProxyMode,
     isPending: isSavingVideoProxyMode,
-  } = useMutation({
-    ...settingsMutationOptions,
-    scope: { id: `video-proxy-mode:${teamId}` },
-  })
+  } = useMutation(settingsMutationOptions)
+  const {
+    mutate: updateProfile,
+    variables: pendingProfile,
+    isPending: isSavingProfile,
+  } = useMutation(settingsMutationOptions)
+  const proxyProfile =
+    isSavingProfile && pendingProfile?.data.key === 'transcode.profile'
+      ? pendingProfile.data.value
+      : (settings?.transcode?.profile ?? DEFAULT_PROXY_PROFILE)
 
   const handleVideoStrategyChange = (value: VideoTranscodeStrategy) => {
     updateSettings({
@@ -484,16 +497,6 @@ export function TeamSettingsPage() {
       serverResolutions: (settings as TeamSettingsResponse | undefined)?.transcode?.hlsResolutions,
       defaultResolutions: DEFAULT_HLS_RESOLUTIONS,
     })
-
-  const handleHardwareAccelerationChange = (value: HardwareAcceleration) => {
-    updateSettings({
-      teamId,
-      data: {
-        key: 'transcode.hardwareAcceleration',
-        value: value,
-      },
-    })
-  }
 
   const [localThreads, setLocalThreads] = useState<number | null>(null)
   const serverThreads = (settings as TeamSettingsResponse | undefined)?.transcode?.threads ?? 0
@@ -536,9 +539,6 @@ export function TeamSettingsPage() {
 
   const currentVideoStrategy =
     settings?.transcode?.videoStrategy || VideoTranscodeStrategy.best_match
-
-  const currentHardwareAcceleration =
-    settings?.transcode?.hardwareAcceleration || HardwareAcceleration.off
 
   const currentThreads = localThreads ?? serverThreads
   const currentHlsEnabled =
@@ -997,6 +997,7 @@ export function TeamSettingsPage() {
                             <SelectItem value="en">{m.english()}</SelectItem>
                             <SelectItem value="zh">{m.chinese()}</SelectItem>
                             <SelectItem value="ko">{m.korean()}</SelectItem>
+                            <SelectItem value="pt-BR">{m.portuguese()}</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -1150,6 +1151,13 @@ export function TeamSettingsPage() {
                     </CardContent>
                   </Card>
 
+                  <ProxyProfileCard
+                    profile={proxyProfile}
+                    onChange={(value) =>
+                      updateProfile({ teamId, data: { key: 'transcode.profile', value } })
+                    }
+                  />
+
                   <Card>
                     <CardHeader>
                       <CardTitle id="hls-streaming" role="heading" aria-level={3}>
@@ -1212,35 +1220,55 @@ export function TeamSettingsPage() {
                         {m.hardware_acceleration_section_description()}
                       </CardDescription>
                     </CardHeader>
-                    <CardContent className="space-y-3">
-                      <div
-                        className={cn(
-                          'cursor-pointer rounded-lg border p-4 transition-all hover:border-primary',
-                          currentHardwareAcceleration === HardwareAcceleration.off
-                            ? 'border-primary bg-primary/5'
-                            : 'border-border',
-                        )}
-                        onClick={() => handleHardwareAccelerationChange(HardwareAcceleration.off)}
-                      >
-                        <div className="font-semibold">{m.hardware_acceleration_off()}</div>
-                        <div className="text-sm text-muted-foreground">
-                          {m.hardware_acceleration_off_description()}
-                        </div>
-                      </div>
-
-                      <div
-                        className={cn(
-                          'cursor-pointer rounded-lg border p-4 transition-all hover:border-primary',
-                          currentHardwareAcceleration === HardwareAcceleration.auto
-                            ? 'border-primary bg-primary/5'
-                            : 'border-border',
-                        )}
-                        onClick={() => handleHardwareAccelerationChange(HardwareAcceleration.auto)}
-                      >
-                        <div className="font-semibold">{m.hardware_acceleration_auto()}</div>
-                        <div className="text-sm text-muted-foreground">
-                          {m.hardware_acceleration_auto_description()}
-                        </div>
+                    <CardContent className="space-y-4">
+                      {(['h264', 'hevc'] as const).map((codec) => {
+                        const key = `transcode.${codec}HardwareAcceleration` as const
+                        const mutation = accelerationMutations[codec]
+                        const pending = mutation.variables?.data
+                        const current =
+                          mutation.isPending && pending?.key === key
+                            ? pending.value
+                            : getHardwareAcceleration(settings?.transcode, codec)
+                        return (
+                          <fieldset key={codec} className="space-y-2">
+                            <legend className="font-semibold">
+                              {codec === 'h264'
+                                ? m.hardware_acceleration_h264()
+                                : m.hardware_acceleration_hevc()}
+                            </legend>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {(['off', 'auto'] as const).map((value) => (
+                                <label
+                                  key={value}
+                                  className={cn(
+                                    'cursor-pointer rounded-lg border p-3 text-sm hover:border-primary',
+                                    'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring',
+                                    current === value &&
+                                      'border-primary bg-primary/5 forced-colors:border-[3px] forced-colors:p-2.5',
+                                  )}
+                                >
+                                  <input
+                                    type="radio"
+                                    name={key}
+                                    value={value}
+                                    checked={current === value}
+                                    className="sr-only"
+                                    onChange={() =>
+                                      mutation.mutate({ teamId, data: { key, value } })
+                                    }
+                                  />
+                                  {value === 'off'
+                                    ? m.hardware_acceleration_off()
+                                    : m.hardware_acceleration_auto()}
+                                </label>
+                              ))}
+                            </div>
+                          </fieldset>
+                        )
+                      })}
+                      <div className="space-y-1 text-sm text-muted-foreground">
+                        <p>{m.hardware_acceleration_off_description()}</p>
+                        <p>{m.hardware_acceleration_auto_description()}</p>
                       </div>
                     </CardContent>
                   </Card>

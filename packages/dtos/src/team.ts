@@ -33,6 +33,10 @@ export const getMeResponseSchema = z.object({
   email: z.string().optional(),
   role: z.enum(['owner', 'editor', 'reviewer', 'bot', 'unknown']),
   image: z.string().optional(),
+  scope: z.nativeEnum(TeamMemberScope).optional(),
+  projectRoles: z
+    .array(z.object({ projectId: z.string(), role: z.enum(['owner', 'editor', 'reviewer']) }))
+    .optional(),
   unreadNotificationCount: z.number().optional(),
 })
 export type GetMeResponse = z.infer<typeof getMeResponseSchema>
@@ -94,6 +98,28 @@ export const HardwareAcceleration = {
 } as const
 export type HardwareAcceleration = (typeof HardwareAcceleration)[keyof typeof HardwareAcceleration]
 
+export interface HardwareAccelerationSettings {
+  /** Shared value stored by older teams and queued jobs. */
+  hardwareAcceleration?: HardwareAcceleration
+  h264HardwareAcceleration?: HardwareAcceleration
+  hevcHardwareAcceleration?: HardwareAcceleration
+}
+
+export function getHardwareAcceleration(
+  settings: HardwareAccelerationSettings | undefined,
+  codec: 'h264' | 'hevc' = 'h264',
+): HardwareAcceleration {
+  const value =
+    codec === 'hevc' ? settings?.hevcHardwareAcceleration : settings?.h264HardwareAcceleration
+  return value ?? settings?.hardwareAcceleration ?? 'off'
+}
+
+export const proxyProfileSchema = z.strictObject({
+  quality: z.enum(['compact', 'balanced', 'high']),
+})
+export type ProxyProfile = z.infer<typeof proxyProfileSchema>
+export const DEFAULT_PROXY_PROFILE: ProxyProfile = { quality: 'balanced' }
+
 export const videoProxyModeSchema = z.enum(['h264', 'h264_hevc', 'hevc'])
 export type VideoProxyMode = z.infer<typeof videoProxyModeSchema>
 
@@ -146,6 +172,18 @@ export const updateTeamSettingsRequestSchema = z.union([
   z.object({
     key: z.literal('transcode.hardwareAcceleration'),
     value: z.nativeEnum(HardwareAcceleration),
+  }),
+  z.object({
+    key: z.literal('transcode.h264HardwareAcceleration'),
+    value: z.nativeEnum(HardwareAcceleration),
+  }),
+  z.object({
+    key: z.literal('transcode.hevcHardwareAcceleration'),
+    value: z.nativeEnum(HardwareAcceleration),
+  }),
+  z.object({
+    key: z.literal('transcode.profile'),
+    value: proxyProfileSchema,
   }),
   z.object({
     key: z.literal('transcode.videoProxyMode'),
@@ -249,10 +287,10 @@ export interface TeamAppearanceSettings {
 }
 
 export interface TeamSettingsResponse {
-  transcode?: {
+  transcode?: HardwareAccelerationSettings & {
     videoStrategy?: VideoTranscodeStrategy
     videoResolutions?: VideoResolutionLadder[]
-    hardwareAcceleration?: HardwareAcceleration
+    profile?: ProxyProfile
     videoProxyMode?: VideoProxyMode
     threads?: number
     hlsEnabled?: boolean

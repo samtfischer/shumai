@@ -20,6 +20,8 @@ import {
   isArchiveStorageEnabled,
 } from '@shumai/core/src/s3/archive-storage'
 import {
+  DEFAULT_PROXY_PROFILE,
+  getHardwareAcceleration,
   ServiceCreateTeamRequest,
   ServiceGetUserTeamsRequest,
   ServiceJoinTeamRequest,
@@ -48,7 +50,8 @@ export class TeamService {
             transcode: {
               videoStrategy: 'best_match',
               videoResolutions: ['480p', '720p', '1080p', '1440p', '2160p'],
-              hardwareAcceleration: 'off',
+              h264HardwareAcceleration: 'off',
+              hevcHardwareAcceleration: 'off',
               threads: 0,
             },
           },
@@ -155,7 +158,7 @@ export class TeamService {
           userId: req.user.id,
         },
       },
-      include: { user: true },
+      include: { user: true, projectMembers: { select: { projectId: true, role: true } } },
     })
 
     if (!member) throw new HTTPException(403, { message: 'user is not a team member' })
@@ -170,6 +173,8 @@ export class TeamService {
       name: member.user.name,
       email: member.user.email || undefined,
       role: member.role,
+      scope: member.scope,
+      projectRoles: member.projectMembers,
       image: await getAvatarUrl(member.user.image),
       unreadNotificationCount,
     }
@@ -327,7 +332,8 @@ export class TeamService {
       settings.transcode = {
         videoStrategy: 'best_match',
         videoResolutions: ['480p', '720p', '1080p', '1440p', '2160p'],
-        hardwareAcceleration: 'off',
+        h264HardwareAcceleration: 'off',
+        hevcHardwareAcceleration: 'off',
         threads: 0,
         hlsEnabled: false,
         hlsResolutions: ['480p', '720p', '1080p'],
@@ -349,6 +355,16 @@ export class TeamService {
         settings.transcode.hlsResolutions = ['480p', '720p', '1080p']
       }
     }
+    const transcode = settings.transcode
+    transcode.h264HardwareAcceleration = getHardwareAcceleration(transcode, 'h264')
+    transcode.hevcHardwareAcceleration = getHardwareAcceleration(transcode, 'hevc')
+    // Older clients can represent only a choice shared by both codecs.
+    if (transcode.h264HardwareAcceleration === transcode.hevcHardwareAcceleration) {
+      transcode.hardwareAcceleration = transcode.h264HardwareAcceleration
+    } else {
+      delete transcode.hardwareAcceleration
+    }
+    settings.transcode.profile ??= { ...DEFAULT_PROXY_PROFILE }
     settings.transcode.videoProxyMode ??= 'h264'
 
     if (!settings.appearance) {
@@ -396,11 +412,34 @@ export class TeamService {
   }
 
   async updateSettings(teamId: string, key: string, value: unknown): Promise<TeamSettingsResponse> {
-    const team = await prisma.team.findUnique({ where: { id: teamId } })
-    if (!team) throw new HTTPException(404, { message: 'team not found' })
+    // Compare the JSON snapshot so concurrent partial updates cannot replace each other.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const team = await prisma.team.findUnique({
+        where: { id: teamId },
+        select: { settings: true },
+      })
+      if (!team) throw new HTTPException(404, { message: 'team not found' })
+      const settings = this.patchSettings({ ...structuredClone(team.settings) }, key, value)
+      const result = await prisma.team.updateMany({
+        where: {
+          id: teamId,
+          settings: {
+            equals:
+              team.settings === null ? Prisma.AnyNull : (team.settings as Prisma.InputJsonValue),
+          },
+        },
+        data: { settings },
+      })
+      if (result.count) return this.getSettings(teamId)
+    }
+    throw new HTTPException(409, { message: 'Team settings changed concurrently. Please retry.' })
+  }
 
-    const settings: PrismaJson.Settings & Record<string, unknown> = { ...team.settings }
-
+  private patchSettings(
+    settings: PrismaJson.Settings & Record<string, unknown>,
+    key: string,
+    value: unknown,
+  ) {
     if (key === 'transcode.videoStrategy') {
       if (value === 'single' || value === 'disable') value = 'best_match'
       if (value === 'full' || value === 'all') value = 'multi'
@@ -437,11 +476,22 @@ export class TeamService {
         case 'transcode.videoResolutions':
           transcode().videoResolutions = update.value
           break
+        case 'transcode.profile':
+          transcode().profile = update.value
+          break
         case 'transcode.videoProxyMode':
           transcode().videoProxyMode = update.value
           break
         case 'transcode.hardwareAcceleration':
-          transcode().hardwareAcceleration = update.value
+          transcode().h264HardwareAcceleration = update.value
+          transcode().hevcHardwareAcceleration = update.value
+          delete transcode().hardwareAcceleration
+          break
+        case 'transcode.h264HardwareAcceleration':
+          transcode().h264HardwareAcceleration = update.value
+          break
+        case 'transcode.hevcHardwareAcceleration':
+          transcode().hevcHardwareAcceleration = update.value
           break
         case 'transcode.threads':
           transcode().threads = update.value
@@ -474,12 +524,7 @@ export class TeamService {
       }
     }
 
-    await prisma.team.update({
-      where: { id: teamId },
-      data: { settings },
-    })
-
-    return this.getSettings(teamId)
+    return settings
   }
 
   async getSignupInfo() {

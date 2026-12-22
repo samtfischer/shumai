@@ -4013,6 +4013,71 @@ describe('AssetService — natural sort by name', () => {
   })
 
   describe('getDownloadUrl', () => {
+    beforeEach(() => {
+      vi.mocked(s3Service.presign).mockClear()
+    })
+
+    async function createDownloadStack(parentType: AssetType = AssetType.version_stack) {
+      const parent = await prisma.asset.create({
+        data: { name: 'Versions', type: parentType, status: AssetStatus.uploaded },
+      })
+      const addFile = (root: string, sortIndex: string) =>
+        prisma.asset.create({
+          data: {
+            name: root + '.mov',
+            type: AssetType.file,
+            status: AssetStatus.uploaded,
+            parent: { connect: { id: parent.id } },
+            sortIndex,
+            storageKey: { create: { key: `files/${root}/source.mov` } },
+          },
+        })
+      const latest = await addFile('latest', 'a0')
+      const older = await addFile('older', 'a1')
+      return { parent, latest, older }
+    }
+
+    it.each([
+      { codec: 'H.264', path: 'p1-balanced-off/source-720p.mp4', filename: 'older-720p.mp4' },
+      {
+        codec: 'HEVC',
+        path: 'p1-high-auto/source-1080p-hevc.mp4',
+        filename: 'older-1080p-hevc.mp4',
+      },
+      { codec: 'flat H.264', path: 'source-720p.mp4', filename: 'older-720p.mp4' },
+    ])('signs the selected older version’s $codec proxy', async ({ path, filename }) => {
+      const { parent, older } = await createDownloadStack()
+      const key = 'files/older/' + path
+      await expect(assetService.getDownloadUrlWithAsset(parent.id, key)).resolves.toEqual({
+        assetId: older.id,
+        url: 'http://mock-s3-url',
+      })
+      expect(s3Service.presign).toHaveBeenCalledWith(expect.any(String), key, 'GET', true, filename)
+    })
+
+    it('rejects unrelated, deleted and traversal keys without signing', async () => {
+      const { parent, older } = await createDownloadStack()
+      await prisma.asset.update({ where: { id: older.id }, data: { isDeleted: true } })
+      for (const key of [
+        'files/unrelated/p1-high-auto/source-720p.mp4',
+        'files/older/p1-high-auto/source-720p.mp4',
+        'files/latest/../older/source.mov',
+      ]) {
+        await expect(assetService.getDownloadUrl(parent.id, key)).rejects.toThrow(
+          'Key does not belong to this asset',
+        )
+      }
+      expect(s3Service.presign).not.toHaveBeenCalled()
+    })
+
+    it('does not treat adjacent files in an ordinary folder as versions', async () => {
+      const { latest } = await createDownloadStack(AssetType.folder)
+      await expect(
+        assetService.getDownloadUrl(latest.id, 'files/older/source.mov'),
+      ).rejects.toThrow('Key does not belong to this asset')
+      expect(s3Service.presign).not.toHaveBeenCalled()
+    })
+
     it('should return a presigned download URL for a key in the same directory', async () => {
       const asset = await prisma.asset.create({
         data: {
@@ -6470,6 +6535,341 @@ describe('AssetService — natural sort by name', () => {
           message: 'Try edit agent',
         }),
       ).rejects.toMatchObject({ status: 403 })
+    })
+  })
+
+  describe('watermark syncing on asset mutations', () => {
+    async function seedWatermarkedShare() {
+      const team = await prisma.team.create({ data: { name: `WM Mutation Team ${Date.now()}` } })
+      const project = await prisma.project.create({
+        data: { name: 'WM Mutation Project', teamId: team.id },
+      })
+      const user = await prisma.user.create({
+        data: { name: 'Editor', email: `wm-mut-${Date.now()}-${Math.random()}@test.com` },
+      })
+      const rootFolder = await prisma.asset.create({
+        data: {
+          name: 'Root',
+          type: AssetType.folder,
+          projectId: project.id,
+          status: AssetStatus.processed,
+        },
+      })
+      const shareFolder = await prisma.asset.create({
+        data: {
+          name: 'WM Share',
+          type: AssetType.share,
+          projectId: project.id,
+          status: AssetStatus.processed,
+        },
+      })
+      const wmConfig = await prisma.watermarkConfig.create({
+        data: { hash: `wm-mut-${Date.now()}-${Math.random()}`, config: { blocks: [] } },
+      })
+      const shareLink = await prisma.shareLink.create({
+        data: {
+          name: 'WM Share',
+          projectId: project.id,
+          rootFolderId: shareFolder.id,
+          watermarkConfigId: wmConfig.id,
+          watermarkStatus: 'ready',
+        },
+      })
+      const linkToShare = (targetId: string, name = '') =>
+        prisma.asset.create({
+          data: {
+            name,
+            type: AssetType.symlink,
+            parentId: shareFolder.id,
+            targetId,
+            projectId: project.id,
+            status: AssetStatus.processed,
+          },
+        })
+      return { project, user, rootFolder, wmConfig, shareLink, linkToShare }
+    }
+
+    it('enqueues watermark transcoding when moving a file into a shared version stack', async () => {
+      const { project, user, rootFolder, wmConfig, shareLink, linkToShare } =
+        await seedWatermarkedShare()
+      const stack = await prisma.asset.create({
+        data: {
+          name: '',
+          type: AssetType.version_stack,
+          parentId: rootFolder.id,
+          projectId: project.id,
+          status: AssetStatus.uploaded,
+          fileCount: 1,
+        },
+      })
+      const v1 = await prisma.asset.create({
+        data: {
+          name: 'v1.mp4',
+          type: AssetType.file,
+          mediaType: 'video/mp4',
+          parentId: stack.id,
+          projectId: project.id,
+          status: AssetStatus.processed,
+          sortIndex: 'a0',
+        },
+      })
+      await prisma.watermarkFile.create({
+        data: { assetId: v1.id, watermarkConfigId: wmConfig.id, status: 'completed' },
+      })
+      await linkToShare(stack.id)
+
+      const v2 = await prisma.asset.create({
+        data: {
+          name: 'v2.mp4',
+          type: AssetType.file,
+          mediaType: 'video/mp4',
+          parentId: rootFolder.id,
+          projectId: project.id,
+          status: AssetStatus.processed,
+        },
+      })
+
+      await assetService.reparentAssets({
+        newParentId: stack.id,
+        assetIds: [v2.id],
+        creatorId: user.id,
+      })
+
+      const tasks = await prisma.workflowTask.findMany({
+        where: { type: 'transcode_watermark', projectId: project.id },
+      })
+      expect(tasks).toHaveLength(1)
+      expect(tasks[0].assetId).toBe(v2.id)
+      expect(tasks[0].payload?.watermark).toEqual({
+        watermarkConfigId: wmConfig.id,
+        shareLinkId: shareLink.id,
+      })
+      expect(
+        (await prisma.shareLink.findUnique({ where: { id: shareLink.id } }))?.watermarkStatus,
+      ).toBe('processing')
+    })
+
+    it('enqueues watermark transcoding for existing stack versions when moving a directly shared file into that stack', async () => {
+      const { project, user, rootFolder, wmConfig, shareLink, linkToShare } =
+        await seedWatermarkedShare()
+      const stack = await prisma.asset.create({
+        data: {
+          name: '',
+          type: AssetType.version_stack,
+          parentId: rootFolder.id,
+          projectId: project.id,
+          status: AssetStatus.uploaded,
+          fileCount: 2,
+        },
+      })
+      const existingV1 = await prisma.asset.create({
+        data: {
+          name: 'existing-v1.mp4',
+          type: AssetType.file,
+          mediaType: 'video/mp4',
+          parentId: stack.id,
+          projectId: project.id,
+          status: AssetStatus.processed,
+          sortIndex: 'a1',
+        },
+      })
+      const existingV2 = await prisma.asset.create({
+        data: {
+          name: 'existing-v2.mp4',
+          type: AssetType.file,
+          mediaType: 'video/mp4',
+          parentId: stack.id,
+          projectId: project.id,
+          status: AssetStatus.processed,
+          sortIndex: 'a0',
+        },
+      })
+
+      // Share initially points only to incoming, which already has a completed watermark.
+      const incoming = await prisma.asset.create({
+        data: {
+          name: 'shared-incoming.mp4',
+          type: AssetType.file,
+          mediaType: 'video/mp4',
+          parentId: rootFolder.id,
+          projectId: project.id,
+          status: AssetStatus.processed,
+        },
+      })
+      await prisma.watermarkFile.create({
+        data: { assetId: incoming.id, watermarkConfigId: wmConfig.id, status: 'completed' },
+      })
+      await linkToShare(incoming.id, incoming.name)
+
+      await assetService.reparentAssets({
+        newParentId: stack.id,
+        assetIds: [incoming.id],
+        creatorId: user.id,
+      })
+
+      const tasks = await prisma.workflowTask.findMany({
+        where: { type: 'transcode_watermark', projectId: project.id },
+      })
+      expect(tasks.map((t) => t.assetId).sort()).toEqual([existingV1.id, existingV2.id].sort())
+      for (const task of tasks) {
+        expect(task.payload?.watermark).toEqual({
+          watermarkConfigId: wmConfig.id,
+          shareLinkId: shareLink.id,
+        })
+      }
+      expect(
+        (await prisma.shareLink.findUnique({ where: { id: shareLink.id } }))?.watermarkStatus,
+      ).toBe('processing')
+    })
+
+    it('enqueues watermark transcoding when dropping a file onto a shared file to form a stack', async () => {
+      const { project, user, rootFolder, wmConfig, shareLink, linkToShare } =
+        await seedWatermarkedShare()
+      const sharedFile = await prisma.asset.create({
+        data: {
+          name: 'cut-v1.mp4',
+          type: AssetType.file,
+          mediaType: 'video/mp4',
+          parentId: rootFolder.id,
+          projectId: project.id,
+          status: AssetStatus.processed,
+        },
+      })
+      await prisma.watermarkFile.create({
+        data: { assetId: sharedFile.id, watermarkConfigId: wmConfig.id, status: 'completed' },
+      })
+      await linkToShare(sharedFile.id, sharedFile.name)
+
+      const incoming = await prisma.asset.create({
+        data: {
+          name: 'cut-v2.mp4',
+          type: AssetType.file,
+          mediaType: 'video/mp4',
+          parentId: rootFolder.id,
+          projectId: project.id,
+          status: AssetStatus.processed,
+        },
+      })
+
+      await assetService.reparentAssets({
+        newParentId: sharedFile.id,
+        assetIds: [incoming.id],
+        creatorId: user.id,
+      })
+
+      const tasks = await prisma.workflowTask.findMany({
+        where: { type: 'transcode_watermark', projectId: project.id },
+      })
+      expect(tasks).toHaveLength(1)
+      expect(tasks[0].assetId).toBe(incoming.id)
+      expect(tasks[0].payload?.watermark).toEqual({
+        watermarkConfigId: wmConfig.id,
+        shareLinkId: shareLink.id,
+      })
+    })
+
+    it('enqueues watermark transcoding when moving or copying a file into a shared folder', async () => {
+      const { project, user, rootFolder, wmConfig, shareLink, linkToShare } =
+        await seedWatermarkedShare()
+      const sharedDir = await prisma.asset.create({
+        data: {
+          name: 'Client Cuts',
+          type: AssetType.folder,
+          parentId: rootFolder.id,
+          projectId: project.id,
+          status: AssetStatus.processed,
+        },
+      })
+      await linkToShare(sharedDir.id, sharedDir.name)
+
+      const moveFile = await prisma.asset.create({
+        data: {
+          name: 'move.mp4',
+          type: AssetType.file,
+          mediaType: 'video/mp4',
+          parentId: rootFolder.id,
+          projectId: project.id,
+          status: AssetStatus.processed,
+        },
+      })
+      await assetService.reparentAssets({
+        newParentId: sharedDir.id,
+        assetIds: [moveFile.id],
+        creatorId: user.id,
+      })
+
+      const copySource = await prisma.asset.create({
+        data: {
+          name: 'copy.png',
+          type: AssetType.file,
+          mediaType: 'image/png',
+          parentId: rootFolder.id,
+          projectId: project.id,
+          status: AssetStatus.processed,
+        },
+      })
+      const [copiedId] = await assetService.copyAssets({
+        newParentId: sharedDir.id,
+        assetIds: [copySource.id],
+        creatorId: user.id,
+        withComments: false,
+      })
+
+      const tasks = await prisma.workflowTask.findMany({
+        where: { type: 'transcode_watermark', projectId: project.id },
+      })
+      expect(tasks.map((t) => t.assetId).sort()).toEqual([moveFile.id, copiedId].sort())
+      for (const task of tasks) {
+        expect(task.payload?.watermark).toEqual({
+          watermarkConfigId: wmConfig.id,
+          shareLinkId: shareLink.id,
+        })
+      }
+      expect(
+        (await prisma.shareLink.findUnique({ where: { id: shareLink.id } }))?.watermarkStatus,
+      ).toBe('processing')
+    })
+
+    it('enqueues watermark transcoding when restoring a soft-deleted version in a shared stack', async () => {
+      const { project, rootFolder, wmConfig, shareLink, linkToShare } = await seedWatermarkedShare()
+      const stack = await prisma.asset.create({
+        data: {
+          name: '',
+          type: AssetType.version_stack,
+          parentId: rootFolder.id,
+          projectId: project.id,
+          status: AssetStatus.uploaded,
+        },
+      })
+      await linkToShare(stack.id)
+
+      const deletedVersion = await prisma.asset.create({
+        data: {
+          name: 'restored.mp4',
+          type: AssetType.file,
+          mediaType: 'video/mp4',
+          parentId: stack.id,
+          projectId: project.id,
+          status: AssetStatus.trashed,
+          isDeleted: true,
+          deletedAt: new Date(),
+        },
+      })
+
+      await assetService.restoreAssets([deletedVersion.id])
+
+      const tasks = await prisma.workflowTask.findMany({
+        where: { type: 'transcode_watermark', projectId: project.id },
+      })
+      expect(tasks).toHaveLength(1)
+      expect(tasks[0].assetId).toBe(deletedVersion.id)
+      expect(tasks[0].payload?.watermark).toEqual({
+        watermarkConfigId: wmConfig.id,
+        shareLinkId: shareLink.id,
+      })
+      expect(
+        (await prisma.shareLink.findUnique({ where: { id: shareLink.id } }))?.watermarkStatus,
+      ).toBe('processing')
     })
   })
 })

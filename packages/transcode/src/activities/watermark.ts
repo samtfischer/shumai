@@ -1,11 +1,8 @@
+import { measureHlsBandwidth } from './hls-bandwidth'
 import { prisma, WatermarkFileStatus } from '@shumai/db'
 import '@shumai/db/src/prisma-json-types'
 import { s3Service } from '@shumai/core/src/s3/s3'
-import {
-  transcodeService,
-  buildHlsMasterPlaylist,
-  calculateEffectiveBitrateBps,
-} from '@shumai/core/src/transcode/transcode'
+import { transcodeService, buildHlsMasterPlaylist } from '@shumai/core/src/transcode/transcode'
 import {
   generateWatermarkSvg,
   RenderBlockImageData,
@@ -17,7 +14,12 @@ import { ApplicationFailure, defineStep } from '@shumai/workflow-core'
 import * as path from 'path'
 import * as fs from 'fs'
 import { ulid } from 'ulid'
-import type { WatermarkConfigSpec, WatermarkBlockImage } from '@shumai/dtos'
+import {
+  DEFAULT_PROXY_PROFILE,
+  getHardwareAcceleration,
+  type WatermarkConfigSpec,
+  type WatermarkBlockImage,
+} from '@shumai/dtos'
 
 // Max dimension for watermark block images embedded into the SVG overlay.
 // Bounding this keeps the SVG (and its base64 payload) small for large logos.
@@ -154,7 +156,6 @@ export const transcodeWatermarkMediaActivity = defineStep(
     }
 
     const teamSettings = asset.project?.team?.settings as PrismaJson.Settings | null
-    const hardwareAcceleration = teamSettings?.transcode?.hardwareAcceleration ?? 'off'
     const threads = teamSettings?.transcode?.threads ?? 0
 
     // The config column is declared as PrismaJson.WatermarkConfigSpec, which is
@@ -389,6 +390,9 @@ export const transcodeWatermarkMediaActivity = defineStep(
         const originalTranscodes = originalMedia?.videoTranscodes || []
         let totalSize = 0
         const sourceOptions = {
+          profile: isVideo
+            ? (teamSettings?.transcode?.profile ?? DEFAULT_PROXY_PROFILE)
+            : undefined,
           sourceIsHdr: isHdr,
           sourceHdrType: hdrType,
           sourceColorTransfer: colorTransfer,
@@ -419,11 +423,12 @@ export const transcodeWatermarkMediaActivity = defineStep(
           await transcodeService.transcodeVideo({
             inputFile: rawFilePath,
             outputFile: outFilePath,
+            sourceFrameRate: isVideo ? frameRate : undefined,
             width: targetWidth,
             height: targetHeight,
             disableAudio: !hasAudio,
             overlayFile: overlayPngPath,
-            hardwareAcceleration,
+            hardwareAcceleration: getHardwareAcceleration(teamSettings?.transcode, vt.codec),
             sourceVideoBitrate,
             threads,
             hdr: isVtHdr,
@@ -503,7 +508,10 @@ export const transcodeWatermarkMediaActivity = defineStep(
               height: targetHeight,
               overlayFile: overlayPngPath,
               frameRate,
-              hardwareAcceleration,
+              hardwareAcceleration: getHardwareAcceleration(
+                teamSettings?.transcode,
+                playlist.codec,
+              ),
               sourceVideoBitrate,
               threads,
               hdr: isVtHdr,
@@ -513,18 +521,13 @@ export const transcodeWatermarkMediaActivity = defineStep(
               ...sourceOptions,
             })
 
-            const targetBps = calculateEffectiveBitrateBps(
-              targetHeight,
-              targetWidth,
-              sourceVideoBitrate,
-              frameRate,
-            )
-
+            const { bitrate, peakBitrate } = measureHlsBandwidth(ladderDir)
             const encoded = await transcodeService.inspectMp4Proxy(path.join(ladderDir, 'init.mp4'))
             renditionSpecs.push({
               resolution: ladder,
               ...encoded,
-              bitrateBps: targetBps,
+              bitrateBps: bitrate,
+              peakBitrate,
               isHdr: isVtHdr,
               videoRange: vt.videoRange,
               hasAudio,
@@ -554,7 +557,8 @@ export const transcodeWatermarkMediaActivity = defineStep(
               ...vt,
               key: path.posix.join(hlsWatermarkDirKey, ladder, 'index.m3u8'),
               ...encoded,
-              bitrate: targetBps,
+              bitrate,
+              peakBitrate,
               resolution: ladder,
               hdr: isVtHdr,
             })
@@ -630,4 +634,16 @@ export const completeWatermarkFileActivity = defineStep(
     }
   },
   { runOnCancel: true },
+)
+
+export interface TriggerShareWatermarkTasksParams {
+  assetId: string
+}
+
+export const triggerShareWatermarkTasksIfNeededActivity = defineStep(
+  async function triggerShareWatermarkTasksIfNeededActivity(
+    params: TriggerShareWatermarkTasksParams,
+  ): Promise<number> {
+    return await watermarkService.syncWatermarksForAssetsBestEffort([params.assetId])
+  },
 )

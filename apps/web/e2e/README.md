@@ -67,13 +67,16 @@ apps/web/e2e/
 | Owner removes a member via the members dialog; the membership is deleted from the DB | `tests/team/remove-member.spec.ts` |
 | Owner changes a team member role in the members dialog and permissions update | `tests/team/change-member-role.spec.ts` |
 | Owner manages resource quotas in settings and resets usage from the dashboard | `tests/team/quotas-settings.spec.ts` |
-| Video Transcoding shows five settings cards, and the owner's 10-bit proxy choice persists after selecting it by click or keyboard | `tests/team/transcode-settings.spec.ts` |
+| Video Transcoding shows six cards, saves 10-bit mode by click or keyboard, and preserves proxy quality and independent H.264 and HEVC acceleration choices after reload, including changes reversed during a save | `tests/team/transcode-settings.spec.ts` |
 | Owner creates an API token that is shown once, listed by hint, and authenticates API calls | `tests/team/api-tokens.spec.ts` |
 | Session logs scroll through long messages and expanded records with the usage footer pinned and the token breakdown available on desktop and narrow screens | `tests/team/agent-session-logs.spec.ts` |
 | Provider cards open the editor by click and keyboard, keep menu actions independent, and show a scrollable model preview on desktop and mobile | `tests/team/provider-model-refresh.spec.ts` |
+| Changing the delivery folder while another request assigns the task checks the new assignee’s access | `tests/team/kanban-task-editor.spec.ts` |
+| Select a delivery project on a normal team task, switch task types, open the destination link and clear it without changing scope | `tests/team/kanban-task-editor.spec.ts` |
+| Create a project task without a folder, filter the board and move the task to team scope | `tests/team/kanban-task-editor.spec.ts` |
 | Kanban tasks open in a phone sheet with tabs that preserve edits and drafts, and open in a two-column editor on desktop | `tests/team/kanban-task-editor.spec.ts` |
 | The Kanban task sheet fills the space above the phone keyboard and keeps long descriptions visible and editable | `tests/team/kanban-task-editor.spec.ts` |
-| A linked task opens in a phone sheet over the asset dialog and supports the target-folder picker | `tests/team/kanban-task-editor.spec.ts` |
+| A linked task opens in a phone sheet over the asset dialog and supports the delivery folder picker | `tests/team/kanban-task-editor.spec.ts` |
 
 ### project
 | Test | File |

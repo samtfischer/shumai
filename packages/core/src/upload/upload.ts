@@ -3,6 +3,7 @@ import { PaginatedData, PaginationParams, paginateQuery } from '@shumai/core/src
 import { getStorageBackend, s3Service } from '@shumai/core/src/s3/s3'
 import { AssetStatus, AssetType, Prisma, TaskStatus, prisma } from '@shumai/db'
 import {
+  DEFAULT_PROXY_PROFILE,
   AbortUploadRequest,
   AbortUploadResponse,
   CancelUploadTaskResponse,
@@ -349,13 +350,13 @@ export class UploadService {
       if (isVideo) {
         const strategy = settings?.transcode?.videoStrategy || 'best_match'
         const videoResolutions = settings?.transcode?.videoResolutions
-        const hardwareAcceleration = settings?.transcode?.hardwareAcceleration || 'off'
         const hlsEnabled = settings?.transcode?.hlsEnabled ?? false
         const hlsResolutions = settings?.transcode?.hlsResolutions
         await new VideoTranscoder(tx, asset.id, team.id, projectId)
           .setStrategy(strategy)
           .setVideoResolutions(videoResolutions)
-          .setHardwareAcceleration(hardwareAcceleration)
+          .setHardwareAcceleration(settings?.transcode)
+          .setProfile(settings?.transcode?.profile ?? DEFAULT_PROXY_PROFILE)
           .setVideoProxyMode(settings?.transcode?.videoProxyMode ?? 'h264')
           .setThreads(threads)
           .setHls(hlsEnabled, hlsResolutions)

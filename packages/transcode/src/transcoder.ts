@@ -1,3 +1,4 @@
+import { getHardwareAcceleration, type HardwareAccelerationSettings } from '@shumai/dtos'
 import { prisma } from '@shumai/db'
 import { WorkflowTaskType, WorkflowTaskStatus } from '@shumai/db'
 import '@shumai/db/src/prisma-json-types'
@@ -29,10 +30,9 @@ export class VideoTranscoder {
     return this
   }
 
-  setHardwareAcceleration(hardwareAcceleration?: PrismaJson.HardwareAcceleration): this {
-    if (hardwareAcceleration) {
-      this.spec.hardwareAcceleration = hardwareAcceleration
-    }
+  setHardwareAcceleration(settings?: HardwareAccelerationSettings): this {
+    this.spec.h264HardwareAcceleration = getHardwareAcceleration(settings, 'h264')
+    this.spec.hevcHardwareAcceleration = getHardwareAcceleration(settings, 'hevc')
     return this
   }
 
@@ -40,6 +40,11 @@ export class VideoTranscoder {
     if (threads !== undefined) {
       this.spec.threads = threads
     }
+    return this
+  }
+
+  setProfile(profile: NonNullable<PrismaJson.TaskSpec['profile']>): this {
+    this.spec.profile = profile
     return this
   }
 
