@@ -1139,8 +1139,51 @@ export const downloadMediaToTmpActivity = defineStep(
     assetKey: string
   }): Promise<{ filePath: string; tmpDir: string }> {
     const bucket = process.env.S3_BUCKET || 'shumai'
-    const tmpDir = transcodeService.createTempDir('transcode-')
-    const filePath = path.join(tmpDir, path.basename(params.assetKey))
+    let objectSize = 0
+    let requiredBytes = 0
+    try {
+      objectSize = await s3Service.getObjectSize(bucket, params.assetKey)
+      // Add 20% headroom for transcode scratch/output files
+      requiredBytes = Math.ceil(objectSize * 1.2)
+    } catch {
+      // Fall back to default reserve check if size cannot be determined
+    }
+
+    const baseName = path.basename(params.assetKey)
+    if (objectSize > 0) {
+      const candidateBases = [
+        process.env.TMPDIR,
+        process.env.TEMP_DIR,
+        process.env.SHUMAI_EXTERNAL_TMP,
+        process.env.SHUMAI_LOCAL_TMP,
+      ].filter((d, i, arr): d is string => Boolean(d) && arr.indexOf(d) === i)
+
+      for (const base of candidateBases) {
+        try {
+          for (const entry of fs.readdirSync(base)) {
+            if (!entry.startsWith('transcode-')) continue
+            const candidateDir = path.join(base, entry)
+            const candidateFile = path.join(candidateDir, baseName)
+            try {
+              const st = fs.statSync(candidateFile)
+              if (st.isFile() && st.size === objectSize) {
+                console.log(
+                  `[downloadMediaToTmpActivity] Reusing existing complete staged file: ${candidateFile} (${st.size} bytes)`,
+                )
+                return { filePath: candidateFile, tmpDir: candidateDir }
+              }
+            } catch {
+              // Ignore missing or unreadable candidates
+            }
+          }
+        } catch {
+          // Ignore unreadable base directories
+        }
+      }
+    }
+
+    const tmpDir = transcodeService.createTempDir('transcode-', requiredBytes)
+    const filePath = path.join(tmpDir, baseName)
 
     if (!fs.existsSync(tmpDir)) {
       fs.mkdirSync(tmpDir, { recursive: true })

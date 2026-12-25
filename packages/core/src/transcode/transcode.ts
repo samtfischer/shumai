@@ -950,8 +950,76 @@ export class TranscodeService extends VideoTranscoder {
       .map((f) => path.join(params.outputDir, f))
   }
 
-  createTempDir(prefix: string): string {
-    return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  private getAvailableBytes(dir: string): number {
+    let target = dir
+    while (!fs.existsSync(target)) {
+      const parent = path.dirname(target)
+      if (parent === target) return 0
+      target = parent
+    }
+    try {
+      const stats = fs.statfsSync(target)
+      return Number(stats.bavail) * Number(stats.bsize)
+    } catch {
+      return 0
+    }
+  }
+
+  private selectTempBaseDir(requiredBytes = 0): string {
+    const localTmp = process.env.SHUMAI_LOCAL_TMP
+    const externalTmp = process.env.SHUMAI_EXTERNAL_TMP
+    if (!localTmp && !externalTmp) {
+      return os.tmpdir()
+    }
+
+    const priority = process.env.SHUMAI_SCRATCH_PRIORITY || 'local_first'
+    const minLocalFreeGb = Number(process.env.SHUMAI_LOCAL_MIN_FREE_GB || '200')
+    const minLocalReserveBytes = (Number.isFinite(minLocalFreeGb) ? minLocalFreeGb : 200) * 1024 ** 3
+
+    const candidates: Array<{ name: 'local' | 'external'; dir: string; freeBytes: number; fits: boolean }> = []
+
+    if (localTmp) {
+      const freeBytes = this.getAvailableBytes(localTmp)
+      candidates.push({
+        name: 'local',
+        dir: localTmp,
+        freeBytes,
+        fits: freeBytes >= requiredBytes + minLocalReserveBytes,
+      })
+    }
+
+    if (externalTmp && fs.existsSync(path.dirname(externalTmp))) {
+      const freeBytes = this.getAvailableBytes(externalTmp)
+      candidates.push({
+        name: 'external',
+        dir: externalTmp,
+        freeBytes,
+        fits: freeBytes >= requiredBytes,
+      })
+    }
+
+    if (candidates.length === 0) {
+      return os.tmpdir()
+    }
+
+    const fitting = candidates.filter((c) => c.fits)
+    const pool = fitting.length > 0 ? fitting : candidates
+
+    let chosen = pool[0]
+    if (priority === 'most_free') {
+      chosen = pool.reduce((best, c) => (c.freeBytes > best.freeBytes ? c : best), pool[0])
+    } else if (priority === 'external_first') {
+      chosen = pool.find((c) => c.name === 'external') || pool[0]
+    } else {
+      chosen = pool.find((c) => c.name === 'local') || pool[0]
+    }
+
+    fs.mkdirSync(chosen.dir, { recursive: true })
+    return chosen.dir
+  }
+
+  createTempDir(prefix: string, requiredBytes = 0): string {
+    return fs.mkdtempSync(path.join(this.selectTempBaseDir(requiredBytes), prefix))
   }
 
   removeDir(dir: string): void {

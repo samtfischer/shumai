@@ -322,10 +322,21 @@ export class VideoTranscoder extends HardwareCapabilities {
     } else {
       args.push('-movflags', '+faststart', '-max_muxing_queue_size', '1024', params.outputFile)
     }
-    await this.executeEncode(args, {
-      signal: params.signal,
-      stallWatchPath: hwDecode ? (hls ? params.outputDir : params.outputFile) : undefined,
-    })
+    const progressFile = `${hls ? params.outputDir : params.outputFile}.progress`
+    args.push('-progress', progressFile, '-nostats')
+    try {
+      await this.executeEncode(args, {
+        signal: params.signal,
+        stallWatchPath: hwDecode ? (hls ? params.outputDir : params.outputFile) : undefined,
+      })
+    } finally {
+      try {
+        const fs = await import('node:fs')
+        if (fs.existsSync(progressFile)) fs.unlinkSync(progressFile)
+      } catch {
+        // Ignore cleanup errors for transient progress file
+      }
+    }
   }
 
   protected executeEncode(args: string[], options: Parameters<typeof runVideoEncode>[1]) {

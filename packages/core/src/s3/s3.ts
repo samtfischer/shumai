@@ -967,6 +967,37 @@ export class LocalStorageService implements S3Service {
       fs.mkdirSync(dir, { recursive: true })
     }
     const srcPath = this.getFilePath(bucket, key)
+
+    const minBytes = parseInt(process.env.SHUMAI_MULTITHREAD_MIN_BYTES || String(256 * 1024 * 1024), 10)
+    const streams = parseInt(process.env.SHUMAI_MULTITHREAD_STREAMS || '4', 10)
+    let fileSize = 0
+    try {
+      fileSize = (await fs.promises.stat(srcPath)).size
+    } catch {
+      fileSize = 0
+    }
+
+    if (streams > 1 && fileSize >= minBytes && process.env.SHUMAI_DISABLE_MULTITHREAD !== '1') {
+      const rcloneBin = fs.existsSync('/usr/local/bin/rclone') ? '/usr/local/bin/rclone' : 'rclone'
+      const { execFile } = await import('node:child_process')
+      const { promisify } = await import('node:util')
+      const execFileAsync = promisify(execFile)
+      try {
+        await execFileAsync(rcloneBin, [
+          'copyto',
+          `--multi-thread-streams=${streams}`,
+          '--multi-thread-cutoff=64M',
+          '--buffer-size=64M',
+          '--inplace',
+          srcPath,
+          filePath,
+        ])
+        return
+      } catch (err) {
+        console.warn('Multi-thread rclone copy failed, falling back to fs.copyFile:', err)
+      }
+    }
+
     await fs.promises.copyFile(srcPath, filePath)
   }
 

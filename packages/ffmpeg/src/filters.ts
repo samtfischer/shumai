@@ -81,18 +81,16 @@ export function buildVideoInputArgs(
       ',sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL'
     : ''
 
+  const fpsPrefix = frameRate ? `fps=${frameRate},` : ''
   let filterComplex: string
   if (params.overlayFile) {
     args.push('-i', params.overlayFile)
     const overlayFormat = params.codec === 'hevc' ? ':format=yuv420p10' : ''
-    filterComplex = `[${vPad}]scale=${params.width}:${params.height}${toneMap}[vscaled];[vscaled][1:v]overlay=0:0${overlayFormat}`
+    filterComplex = `[${vPad}]${fpsPrefix}scale=${params.width}:${params.height}${toneMap}[vscaled];[vscaled][1:v]overlay=0:0${overlayFormat}`
   } else {
-    filterComplex = `[${vPad}]${baseScale}${toneMap}`
+    filterComplex = `[${vPad}]${fpsPrefix}${baseScale}${toneMap}`
   }
 
-  if (frameRate) {
-    filterComplex += `,fps=${frameRate}`
-  }
   if (isVaapi && !hwDecodeConfig) {
     filterComplex += isHevc
       ? ',format=p010,hwupload=extra_hw_frames=64'
